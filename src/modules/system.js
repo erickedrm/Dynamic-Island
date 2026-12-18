@@ -1,49 +1,126 @@
 (() => {
-  let clockTimer = null;
+  let awake = false;
+  let privacy = {
+    micActive: false,
+    camActive: false,
+    micApp: '',
+    camApp: '',
+    micMuted: false,
+    hasMic: true,
+  };
   let onChangeCallback = null;
-  let isVisible = true;
+  let onAlertCallback = null;
 
-  function formatTime() {
-    const now = new Date();
-    return now.toLocaleTimeString('es-MX', {
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    });
+  function esc(str) {
+    return String(str || '')
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;');
   }
 
-  function scheduleClockTick() {
-    if (clockTimer) {
-      clearTimeout(clockTimer);
-      clockTimer = null;
+  function setAwake(next) {
+    const val = Boolean(next);
+    if (awake === val) return;
+    awake = val;
+    if (onChangeCallback) onChangeCallback();
+  }
+
+  function setPrivacy(next) {
+    if (!next) return;
+    const prev = privacy;
+    privacy = next;
+    if (onChangeCallback) onChangeCallback();
+
+    if (!prev.camActive && next.camActive && onAlertCallback) {
+      onAlertCallback({
+        iconText: '📷',
+        title: 'Cámara activa',
+        subtitle: next.camApp || 'En uso',
+        duration: 2400,
+      });
+    } else if (!prev.micActive && next.micActive && onAlertCallback) {
+      onAlertCallback({
+        iconText: '🎙️',
+        title: 'Micrófono activo',
+        subtitle: next.micApp || 'En uso',
+        duration: 2400,
+      });
     }
-    if (!isVisible) return;
-
-    const now = new Date();
-    const msToNextMin = (60 - now.getSeconds()) * 1000 - now.getMilliseconds() + 25;
-    clockTimer = setTimeout(() => {
-      if (onChangeCallback) onChangeCallback();
-      scheduleClockTick();
-    }, msToNextMin);
   }
 
-  function setVisible(visible) {
-    isVisible = visible;
-    if (visible) {
-      scheduleClockTick();
-    } else if (clockTimer) {
-      clearTimeout(clockTimer);
-      clockTimer = null;
+  function hasCompactIndicators(shelfCount) {
+    return Boolean(privacy.micActive || privacy.camActive || awake || shelfCount > 0);
+  }
+
+  function renderCompactIndicators(shelfCount) {
+    const parts = [];
+    if (privacy.camActive) {
+      parts.push(`<span class="status-dot dot-cam" title="Cámara en uso"></span>`);
+    }
+    if (privacy.micActive) {
+      const cls = privacy.micMuted ? 'dot-muted' : 'dot-mic';
+      parts.push(`<span class="status-dot ${cls}" title="Micrófono en uso"></span>`);
+    } else if (privacy.micMuted && privacy.hasMic) {
+      parts.push(`<span class="status-dot dot-muted" title="Micrófono silenciado"></span>`);
+    }
+    if (awake) {
+      parts.push(`<span class="compact-badge badge-awake" title="Modo Café activo">☕</span>`);
+    }
+    if (shelfCount > 0) {
+      parts.push(`<span class="compact-badge badge-shelf" title="Archivos en estante">📎${shelfCount}</span>`);
+    }
+    return parts.join('');
+  }
+
+  function renderHeaderActions() {
+    const micBtn = privacy.hasMic
+      ? `<button class="hdr-pill ${privacy.micMuted ? 'is-muted' : ''} ${
+          privacy.micActive && !privacy.micMuted ? 'is-live' : ''
+        }" id="btn-mic-mute" title="${
+          privacy.micMuted ? 'Activar micrófono' : 'Silenciar micrófono global'
+        }">${privacy.micMuted ? '🔇' : '🎙️'}</button>`
+      : '';
+
+    const awakeBtn = `<button class="hdr-pill ${
+      awake ? 'is-awake' : ''
+    }" id="btn-awake" title="Modo Café: mantener pantalla despierta">☕</button>`;
+
+    return `${micBtn}${awakeBtn}`;
+  }
+
+  function renderPrivacyBanner() {
+    if (!privacy.micActive && !privacy.camActive) return '';
+    const labels = [];
+    if (privacy.camActive) {
+      labels.push(`📷 ${esc(privacy.camApp || 'App')} usando cámara`);
+    }
+    if (privacy.micActive) {
+      const stateTxt = privacy.micMuted ? ' (silenciado)' : '';
+      labels.push(`🎙️ ${esc(privacy.micApp || 'App')} usando mic${stateTxt}`);
+    }
+    return `<div class="privacy-banner">${labels.join(' · ')}</div>`;
+  }
+
+  function bindHeaderEvents(root, invoke) {
+    const micBtn = root.querySelector('#btn-mic-mute');
+    if (micBtn) {
+      micBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        invoke('toggle_mic_mute').catch(() => {});
+      });
+    }
+    const awakeBtn = root.querySelector('#btn-awake');
+    if (awakeBtn) {
+      awakeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        invoke('toggle_awake').catch(() => {});
+      });
     }
   }
 
-  function renderHeaderLeft() {
-    return `<span class="exp-clock">${formatTime()}</span>`;
-  }
-
-  function init({ onChange }) {
+  function init({ onChange, onAlert }) {
     onChangeCallback = onChange;
-    scheduleClockTick();
+    onAlertCallback = onAlert;
   }
 
   window.IslandRegistry.register({
@@ -51,7 +128,15 @@
     priority: 5,
     isCompactActive: () => false,
     init,
-    setVisible,
-    renderHeaderLeft,
+    setVisible: () => {},
+    setAwake,
+    setPrivacy,
+    isAwake: () => awake,
+    getPrivacy: () => privacy,
+    hasCompactIndicators,
+    renderCompactIndicators,
+    renderHeaderActions,
+    renderPrivacyBanner,
+    bindHeaderEvents,
   });
 })();

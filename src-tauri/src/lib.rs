@@ -1,15 +1,22 @@
+mod awake;
+mod clipboard;
 mod config;
 mod fullscreen;
 mod media;
+mod privacy;
+mod shelf;
 mod tray;
 mod window;
 
+use clipboard::ClipItem;
 use config::{load_config, save_config, AppConfig};
 use media::{send_media_command, spawn_media_monitor, MediaState};
+use privacy::PrivacyState;
 use serde::Serialize;
+use shelf::ShelfItem;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use tauri::{Manager, State, WindowEvent};
+use tauri::{AppHandle, DragDropEvent, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use window::{
     apply_noactivate_styles, configure_webview_low_overhead, position_top_center,
@@ -21,6 +28,10 @@ use window::{
 struct InitialState {
     config: AppConfig,
     media: MediaState,
+    awake: bool,
+    clipboard: Vec<ClipItem>,
+    privacy: PrivacyState,
+    shelf: Vec<ShelfItem>,
 }
 
 #[tauri::command]
@@ -52,6 +63,54 @@ fn media_command(state: State<'_, Arc<SharedState>>, cmd: String) {
 }
 
 #[tauri::command]
+fn toggle_awake(app: AppHandle, state: State<'_, Arc<SharedState>>) -> bool {
+    awake::toggle_awake(&app, &state)
+}
+
+#[tauri::command]
+fn toggle_mic_mute(app: AppHandle, state: State<'_, Arc<SharedState>>) -> PrivacyState {
+    privacy::toggle_mic_mute(&app, &state)
+}
+
+#[tauri::command]
+fn copy_clip_item(
+    app: AppHandle,
+    state: State<'_, Arc<SharedState>>,
+    id: u64,
+) -> Result<(), String> {
+    clipboard::copy_clip_item(&app, &state, id)
+}
+
+#[tauri::command]
+fn clear_clip_history(app: AppHandle, state: State<'_, Arc<SharedState>>) {
+    clipboard::clear_clip_history(&app, &state);
+}
+
+#[tauri::command]
+fn shelf_start_drag(
+    app: AppHandle,
+    state: State<'_, Arc<SharedState>>,
+    id: u64,
+) -> Result<(), String> {
+    shelf::start_drag_out(&app, &state, id)
+}
+
+#[tauri::command]
+fn shelf_copy_file(state: State<'_, Arc<SharedState>>, id: u64) -> Result<(), String> {
+    shelf::copy_item_to_clipboard(&state, id)
+}
+
+#[tauri::command]
+fn shelf_remove(app: AppHandle, state: State<'_, Arc<SharedState>>, id: u64) {
+    shelf::remove_item(&app, &state, id);
+}
+
+#[tauri::command]
+fn shelf_clear(app: AppHandle, state: State<'_, Arc<SharedState>>) {
+    shelf::clear_items(&app, &state);
+}
+
+#[tauri::command]
 fn get_initial_state(state: State<'_, Arc<SharedState>>) -> InitialState {
     InitialState {
         config: state
@@ -61,6 +120,22 @@ fn get_initial_state(state: State<'_, Arc<SharedState>>) -> InitialState {
             .clone(),
         media: state
             .media
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone(),
+        awake: state.awake.load(Ordering::Relaxed),
+        clipboard: state
+            .clipboard
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone(),
+        privacy: state
+            .privacy
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone(),
+        shelf: state
+            .shelf
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone(),
@@ -83,6 +158,14 @@ pub fn run() {
             set_hitbox,
             set_expanded,
             media_command,
+            toggle_awake,
+            toggle_mic_mute,
+            copy_clip_item,
+            clear_clip_history,
+            shelf_start_drag,
+            shelf_copy_file,
+            shelf_remove,
+            shelf_clear,
             get_initial_state,
         ])
         .setup(|app| {
@@ -93,7 +176,6 @@ pub fn run() {
                 let _ = save_config(&config_path, &cfg);
             }
 
-            // Sync OS autostart entry with config on launch.
             if cfg.autostart {
                 let _ = app.autolaunch().enable();
             }
@@ -113,6 +195,9 @@ pub fn run() {
             let own_hwnd = win.hwnd().map(|h| h.0 as isize).unwrap_or(0);
 
             tray::setup_tray_and_shortcut(app.handle(), Arc::clone(&state))?;
+            awake::spawn_awake_keeper(Arc::clone(&state));
+            clipboard::spawn_clipboard_monitor(app.handle().clone(), Arc::clone(&state));
+            privacy::spawn_privacy_monitor(app.handle().clone(), Arc::clone(&state));
             spawn_cursor_tracker(app.handle().clone(), Arc::clone(&state));
             fullscreen::spawn_fullscreen_detector(
                 app.handle().clone(),
@@ -121,12 +206,28 @@ pub fn run() {
             );
             spawn_media_monitor(app.handle().clone(), Arc::clone(&state));
 
-            // Keep window re-centered on DPI changes only (zero move-event recursion risk).
+            // Keep window re-centered on DPI changes and handle native OS file drag-drop.
             let win_clone = win.clone();
-            win.on_window_event(move |event| {
-                if matches!(event, WindowEvent::ScaleFactorChanged { .. }) {
+            let app_handle = app.handle().clone();
+            let drop_state = Arc::clone(&state);
+            win.on_window_event(move |event| match event {
+                WindowEvent::ScaleFactorChanged { .. } => {
                     position_top_center(&win_clone);
                 }
+                WindowEvent::DragDrop(drop_ev) => match drop_ev {
+                    DragDropEvent::Enter { .. } => {
+                        let _ = app_handle.emit("island://drag-enter", ());
+                    }
+                    DragDropEvent::Leave => {
+                        let _ = app_handle.emit("island://drag-leave", ());
+                    }
+                    DragDropEvent::Drop { paths, .. } => {
+                        shelf::add_paths(&app_handle, &drop_state, paths.clone());
+                        let _ = app_handle.emit("island://drag-leave", ());
+                    }
+                    _ => {}
+                },
+                _ => {}
             });
 
             // Show without activating so current app keeps keyboard focus.

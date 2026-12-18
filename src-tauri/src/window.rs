@@ -1,5 +1,8 @@
+use crate::clipboard::ClipItem;
 use crate::config::AppConfig;
 use crate::media::{MediaState, MediaThreadMsg};
+use crate::privacy::PrivacyState;
+use crate::shelf::ShelfItem;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -50,6 +53,14 @@ pub struct SharedState {
     pub fullscreen_hidden: AtomicBool,
     pub media: Mutex<MediaState>,
     pub media_tx: Mutex<Option<Sender<MediaThreadMsg>>>,
+    pub awake: AtomicBool,
+    pub awake_tx: Mutex<Option<Sender<bool>>>,
+    pub clipboard: Mutex<Vec<ClipItem>>,
+    pub clip_seq: Mutex<u64>,
+    pub clip_ignore_next: AtomicBool,
+    pub privacy: Mutex<PrivacyState>,
+    pub shelf: Mutex<Vec<ShelfItem>>,
+    pub shelf_seq: Mutex<u64>,
 }
 
 impl SharedState {
@@ -66,6 +77,14 @@ impl SharedState {
             fullscreen_hidden: AtomicBool::new(false),
             media: Mutex::new(MediaState::default()),
             media_tx: Mutex::new(None),
+            awake: AtomicBool::new(false),
+            awake_tx: Mutex::new(None),
+            clipboard: Mutex::new(Vec::new()),
+            clip_seq: Mutex::new(0),
+            clip_ignore_next: AtomicBool::new(false),
+            privacy: Mutex::new(PrivacyState::default()),
+            shelf: Mutex::new(Vec::new()),
+            shelf_seq: Mutex::new(0),
         }
     }
 }
@@ -235,6 +254,7 @@ pub fn spawn_cursor_tracker(app: AppHandle, state: Arc<SharedState>) {
         .spawn(move || {
             let mut cursor_ignoring = true;
             let mut was_inside = false;
+            let mut was_drag_approaching = false;
             let mut was_lbutton_down = false;
             let mut last_outside_emit = Instant::now() - Duration::from_secs(1);
 
@@ -272,7 +292,7 @@ pub fn spawn_cursor_tracker(app: AppHandle, state: Arc<SharedState>) {
                 let rx = (pt.x - pos.x) as f64 / scale;
                 let ry = (pt.y - pos.y) as f64 / scale;
 
-                let near = (-60.0..=480.0).contains(&rx) && (-20.0..=280.0).contains(&ry);
+                let near = (-60.0..=480.0).contains(&rx) && (-20.0..=300.0).contains(&ry);
                 if !near {
                     if !cursor_ignoring {
                         let _ = win.set_ignore_cursor_events(true);
@@ -282,6 +302,7 @@ pub fn spawn_cursor_tracker(app: AppHandle, state: Arc<SharedState>) {
                         was_inside = false;
                         let _ = app.emit("island://hover", false);
                     }
+                    was_drag_approaching = false;
                     if state.expanded.load(Ordering::Relaxed) {
                         let down = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0;
                         if down
@@ -300,37 +321,44 @@ pub fn spawn_cursor_tracker(app: AppHandle, state: Arc<SharedState>) {
                 }
 
                 let hb = *state.hitbox.lock().unwrap_or_else(|e| e.into_inner());
-                let pad = if state.expanded.load(Ordering::Relaxed) {
-                    4.0
-                } else {
-                    0.0
-                };
+                let is_expanded = state.expanded.load(Ordering::Relaxed);
+                let pad = if is_expanded { 4.0 } else { 0.0 };
                 let inside = rx >= (hb.left - pad)
                     && rx <= (hb.right + pad)
                     && ry >= (hb.top - pad)
                     && ry <= (hb.bottom + pad);
+
+                let lbutton_down = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0;
+                let drag_approaching = !is_expanded
+                    && lbutton_down
+                    && (40.0..=380.0).contains(&rx)
+                    && (0.0..=110.0).contains(&ry);
+
+                if drag_approaching && !was_drag_approaching {
+                    let _ = app.emit("island://drag-approach", ());
+                }
+                was_drag_approaching = drag_approaching;
 
                 if inside != was_inside {
                     was_inside = inside;
                     let _ = app.emit("island://hover", inside);
                 }
 
-                let want_ignore = !inside;
+                let want_ignore = !(inside || drag_approaching);
                 if want_ignore != cursor_ignoring {
                     let _ = win.set_ignore_cursor_events(want_ignore);
                     cursor_ignoring = want_ignore;
                 }
 
-                if !inside && state.expanded.load(Ordering::Relaxed) {
-                    let down = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0;
-                    if down
+                if !inside && is_expanded {
+                    if lbutton_down
                         && !was_lbutton_down
                         && last_outside_emit.elapsed() > Duration::from_millis(180)
                     {
                         last_outside_emit = Instant::now();
                         let _ = app.emit("island://outside-click", ());
                     }
-                    was_lbutton_down = down;
+                    was_lbutton_down = lbutton_down;
                 } else {
                     was_lbutton_down = false;
                 }

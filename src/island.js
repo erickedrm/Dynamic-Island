@@ -10,18 +10,22 @@
   const sysMod = window.IslandRegistry.getById('system');
   const musicMod = window.IslandRegistry.getById('music');
   const timerMod = window.IslandRegistry.getById('timer');
+  const shelfMod = window.IslandRegistry.getById('shelf');
+  const clipMod = window.IslandRegistry.getById('clipboard');
 
   const TARGET_HITBOX = {
     'mode-idle': { left: 152, top: 8, right: 268, bottom: 38 },
+    'mode-status': { left: 132, top: 8, right: 288, bottom: 40 },
     'mode-music': { left: 112, top: 8, right: 308, bottom: 40 },
     'mode-timer': { left: 133, top: 8, right: 287, bottom: 40 },
     'mode-dual': { left: 88, top: 8, right: 332, bottom: 40 },
     alert: { left: 62, top: 8, right: 358, bottom: 54 },
-    expanded: { left: 26, top: 8, right: 394, bottom: 192 },
+    expanded: { left: 16, top: 8, right: 404, bottom: 222 },
   };
 
   let expandMode = 'hover'; // 'hover' | 'click'
   let uiState = 'compact'; // 'compact' | 'expanded' | 'alert'
+  let activeTab = 'home'; // 'home' | 'shelf' | 'clipboard'
   let compactModeClass = 'mode-idle';
   let isHidden = false;
   let hoverOpenTimer = null;
@@ -114,6 +118,8 @@
   function renderCompact() {
     const musicActive = musicMod.isCompactActive();
     const timerActive = timerMod.isCompactActive();
+    const shelfCount = shelfMod.getCount();
+    const hasStatus = sysMod.hasCompactIndicators(shelfCount);
 
     if (musicActive && timerActive) {
       compactModeClass = 'mode-dual';
@@ -130,6 +136,9 @@
     } else if (timerActive) {
       compactModeClass = 'mode-timer';
       compactSlot.innerHTML = `<div class="compact-row is-centered">${timerMod.renderCompact()}</div>`;
+    } else if (hasStatus) {
+      compactModeClass = 'mode-status';
+      compactSlot.innerHTML = `<div class="compact-row is-centered"><div class="status-cluster">${sysMod.renderCompactIndicators(shelfCount)}</div></div>`;
     } else {
       compactModeClass = 'mode-idle';
       compactSlot.innerHTML = `<span class="idle-dot" aria-hidden="true"></span>`;
@@ -154,19 +163,65 @@
   }
 
   function renderExpanded() {
+    const shelfCount = shelfMod.getCount();
+    const clipCount = clipMod.getCount();
+
+    let bodyHtml = '';
+    if (activeTab === 'home') {
+      bodyHtml = `
+        <div class="tab-body">
+          ${sysMod.renderPrivacyBanner()}
+          ${musicMod.renderExpanded()}
+          ${timerMod.renderExpanded()}
+        </div>
+      `;
+    } else if (activeTab === 'shelf') {
+      bodyHtml = `<div class="tab-body">${shelfMod.renderExpanded()}</div>`;
+    } else {
+      bodyHtml = `<div class="tab-body">${clipMod.renderExpanded()}</div>`;
+    }
+
     expandedSlot.innerHTML = `
       <div class="expanded-wrap">
         <div class="exp-header">
-          <div class="exp-header-left">${sysMod.renderHeaderLeft()}</div>
-          <button class="btn-close" id="btn-collapse" title="Cerrar">✕</button>
+          <div class="tab-strip" role="tablist">
+            <button class="tab-btn ${activeTab === 'home' ? 'is-active' : ''}" data-tab="home">Inicio</button>
+            <button class="tab-btn ${activeTab === 'shelf' ? 'is-active' : ''}" data-tab="shelf">
+              Archivos${shelfCount > 0 ? ` <span class="tab-badge">${shelfCount}</span>` : ''}
+            </button>
+            <button class="tab-btn ${activeTab === 'clipboard' ? 'is-active' : ''}" data-tab="clipboard">
+              Notas${clipCount > 0 ? ` <span class="tab-badge">${clipCount}</span>` : ''}
+            </button>
+          </div>
+          <div class="exp-header-right">
+            ${sysMod.renderHeaderActions()}
+            <button class="btn-close" id="btn-collapse" title="Cerrar">✕</button>
+          </div>
         </div>
-        ${musicMod.renderExpanded()}
-        ${timerMod.renderExpanded()}
+        ${bodyHtml}
       </div>
     `;
 
-    musicMod.bindEvents(expandedSlot);
-    timerMod.bindEvents(expandedSlot);
+    expandedSlot.querySelectorAll('[data-tab]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const nextTab = btn.getAttribute('data-tab');
+        if (nextTab && nextTab !== activeTab) {
+          activeTab = nextTab;
+          renderExpanded();
+        }
+      });
+    });
+
+    sysMod.bindHeaderEvents(expandedSlot, invoke);
+    if (activeTab === 'home') {
+      musicMod.bindEvents(expandedSlot);
+      timerMod.bindEvents(expandedSlot);
+    } else if (activeTab === 'shelf') {
+      shelfMod.bindEvents(expandedSlot, invoke);
+    } else if (activeTab === 'clipboard') {
+      clipMod.bindEvents(expandedSlot, invoke);
+    }
 
     const closeBtn = document.getElementById('btn-collapse');
     if (closeBtn) {
@@ -184,6 +239,7 @@
       'state-expanded',
       'state-alert',
       'mode-idle',
+      'mode-status',
       'mode-music',
       'mode-timer',
       'mode-dual'
@@ -191,10 +247,10 @@
     islandEl.classList.add(`state-${uiState}`, compactModeClass);
     islandEl.classList.toggle('is-playing', musicMod.isPlaying());
     islandEl.classList.toggle('has-timer', timerMod.isCompactActive());
+    islandEl.classList.toggle('is-awake', sysMod.isAwake());
     islandEl.classList.toggle('is-hidden', isHidden);
   }
 
-  // Re-render slots ONLY when underlying data changes (never on open/close state flips)
   function renderData() {
     renderCompact();
     renderExpanded();
@@ -202,12 +258,11 @@
     sendTargetHitbox();
   }
 
-  // Block browser context menu and dropped files/links from navigating WebView2
+  // Block browser context menu and raw webview navigation on drop (native Tauri DragDrop handles files)
   document.addEventListener('contextmenu', (e) => e.preventDefault());
   document.addEventListener('dragover', (e) => e.preventDefault());
   document.addEventListener('drop', (e) => e.preventDefault());
 
-  // Click on compact/alert expands (works in both modes, essential in click mode)
   islandEl.addEventListener('click', () => {
     if (uiState !== 'expanded') {
       clearHoverTimers();
@@ -219,16 +274,14 @@
     }
   });
 
-  // Refine exact hitbox once the spring transition finishes
   islandEl.addEventListener('transitionend', (e) => {
     if (e.target === islandEl && (e.propertyName === 'width' || e.propertyName === 'height')) {
       syncHitboxFromDom();
     }
   });
 
-  // Initialize modules
   const onChange = () => renderData();
-  sysMod.init({ onChange });
+  sysMod.init({ onChange, onAlert: showAlert });
   musicMod.init({
     onChange,
     onAlert: showAlert,
@@ -239,6 +292,8 @@
     onTick: () => timerMod.updateTickDom(islandEl),
     onAlert: showAlert,
   });
+  shelfMod.init({ onChange });
+  clipMod.init({ onChange });
 
   async function bootstrap() {
     await listen('island://hover', ({ payload: inside }) => {
@@ -280,6 +335,28 @@
       }
     });
 
+    await listen('island://drag-approach', () => {
+      if (isHidden) return;
+      clearHoverTimers();
+      activeTab = 'shelf';
+      shelfMod.setDragActive(true);
+      renderExpanded();
+      setUiState('expanded');
+    });
+
+    await listen('island://drag-enter', () => {
+      if (isHidden) return;
+      clearHoverTimers();
+      activeTab = 'shelf';
+      shelfMod.setDragActive(true);
+      renderExpanded();
+      setUiState('expanded');
+    });
+
+    await listen('island://drag-leave', () => {
+      shelfMod.setDragActive(false);
+    });
+
     await listen('island://visibility', ({ payload: visible }) => {
       isHidden = !visible;
       sysMod.setVisible(visible);
@@ -298,9 +375,11 @@
       }
     });
 
-    await listen('media://update', ({ payload }) => {
-      musicMod.setMedia(payload);
-    });
+    await listen('media://update', ({ payload }) => musicMod.setMedia(payload));
+    await listen('awake://update', ({ payload }) => sysMod.setAwake(payload));
+    await listen('privacy://update', ({ payload }) => sysMod.setPrivacy(payload));
+    await listen('shelf://update', ({ payload }) => shelfMod.setItems(payload));
+    await listen('clipboard://update', ({ payload }) => clipMod.setItems(payload));
 
     await listen('config://update', ({ payload }) => {
       if (payload && payload.expandMode) {
@@ -319,9 +398,11 @@
         expandMode = init.config.expandMode || 'hover';
         timerMod.setPresets(init.config.timerPresets);
       }
-      if (init?.media) {
-        musicMod.setMedia(init.media, { silent: true });
-      }
+      if (init?.media) musicMod.setMedia(init.media, { silent: true });
+      if (typeof init?.awake === 'boolean') sysMod.setAwake(init.awake);
+      if (init?.privacy) sysMod.setPrivacy(init.privacy);
+      if (init?.shelf) shelfMod.setItems(init.shelf);
+      if (init?.clipboard) clipMod.setItems(init.clipboard);
     } catch (_) {
       // Fallback to defaults if initial invoke fails
     }
