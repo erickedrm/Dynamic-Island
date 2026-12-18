@@ -1,6 +1,5 @@
 use crate::config::AppConfig;
 use crate::media::{MediaState, MediaThreadMsg};
-use crate::power::PowerState;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,7 +48,6 @@ pub struct SharedState {
     pub game_mode: AtomicBool,
     pub user_hidden: AtomicBool,
     pub fullscreen_hidden: AtomicBool,
-    pub power: Mutex<PowerState>,
     pub media: Mutex<MediaState>,
     pub media_tx: Mutex<Option<Sender<MediaThreadMsg>>>,
 }
@@ -66,12 +64,6 @@ impl SharedState {
             game_mode: AtomicBool::new(false),
             user_hidden: AtomicBool::new(false),
             fullscreen_hidden: AtomicBool::new(false),
-            power: Mutex::new(PowerState {
-                has_battery: false,
-                percent: 100,
-                charging: true,
-                charger_changed: false,
-            }),
             media: Mutex::new(MediaState::default()),
             media_tx: Mutex::new(None),
         }

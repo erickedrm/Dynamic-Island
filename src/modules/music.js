@@ -5,6 +5,13 @@
   const PLAY_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>`;
   const PAUSE_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>`;
 
+  const EQ_BARS_HTML = `
+    <span class="eq-bar"></span>
+    <span class="eq-bar"></span>
+    <span class="eq-bar"></span>
+    <span class="eq-bar"></span>
+  `;
+
   let media = {
     active: false,
     title: '',
@@ -71,11 +78,7 @@
         ${renderThumb('mini-thumb')}
         <span class="mini-title">${esc(media.title || 'Música')}</span>
       </div>
-      <div class="eq" aria-hidden="true">
-        <span class="eq-bar"></span>
-        <span class="eq-bar"></span>
-        <span class="eq-bar"></span>
-      </div>
+      <div class="eq" aria-hidden="true">${EQ_BARS_HTML}</div>
     `;
   }
 
@@ -95,7 +98,10 @@
         <div class="music-meta">
           <div class="music-title">${esc(media.title || 'Sin título')}</div>
           <div class="music-artist">${esc(media.artist || 'Artista desconocido')}</div>
-          ${media.app ? `<span class="music-app">${esc(media.app)}</span>` : ''}
+          <div class="music-app-row">
+            ${media.app ? `<span class="music-app">${esc(media.app)}</span>` : ''}
+            <div class="eq eq-mini" aria-hidden="true">${EQ_BARS_HTML}</div>
+          </div>
         </div>
         <div class="music-controls">
           <button class="ctrl-btn" data-media-cmd="prev" title="Anterior">${PREV_SVG}</button>

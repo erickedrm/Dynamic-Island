@@ -1,8 +1,6 @@
 (() => {
-  let power = { hasBattery: false, percent: 100, charging: true };
   let clockTimer = null;
   let onChangeCallback = null;
-  let onAlertCallback = null;
   let isVisible = true;
 
   function formatTime() {
@@ -39,34 +37,12 @@
     }
   }
 
-  function setPower(next) {
-    const prev = power;
-    power = next || power;
-    if (power.hasBattery && power.chargerChanged && prev.hasBattery) {
-      if (onAlertCallback) {
-        onAlertCallback({
-          iconText: power.charging ? '⚡' : '🔋',
-          title: power.charging ? 'Cargador conectado' : 'En batería',
-          subtitle: `${power.percent}% disponible`,
-          duration: 2400,
-        });
-      }
-    }
-    if (onChangeCallback) onChangeCallback();
-  }
-
   function renderHeaderLeft() {
-    const batteryHtml = power.hasBattery
-      ? `<span class="battery-pill ${power.charging ? 'is-charging' : ''}">${
-          power.charging ? '⚡' : '🔋'
-        } ${power.percent}%</span>`
-      : '';
-    return `<span class="exp-clock">${formatTime()}</span>${batteryHtml}`;
+    return `<span class="exp-clock">${formatTime()}</span>`;
   }
 
-  function init({ onChange, onAlert }) {
+  function init({ onChange }) {
     onChangeCallback = onChange;
-    onAlertCallback = onAlert;
     scheduleClockTick();
   }
 
@@ -75,7 +51,6 @@
     priority: 5,
     isCompactActive: () => false,
     init,
-    setPower,
     setVisible,
     renderHeaderLeft,
   });

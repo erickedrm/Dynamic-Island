@@ -11,15 +11,24 @@
   const musicMod = window.IslandRegistry.getById('music');
   const timerMod = window.IslandRegistry.getById('timer');
 
+  const TARGET_HITBOX = {
+    'mode-idle': { left: 152, top: 8, right: 268, bottom: 38 },
+    'mode-music': { left: 112, top: 8, right: 308, bottom: 40 },
+    'mode-timer': { left: 133, top: 8, right: 287, bottom: 40 },
+    'mode-dual': { left: 88, top: 8, right: 332, bottom: 40 },
+    alert: { left: 62, top: 8, right: 358, bottom: 54 },
+    expanded: { left: 26, top: 8, right: 394, bottom: 192 },
+  };
+
   let expandMode = 'hover'; // 'hover' | 'click'
   let uiState = 'compact'; // 'compact' | 'expanded' | 'alert'
+  let compactModeClass = 'mode-idle';
   let isHidden = false;
   let hoverOpenTimer = null;
   let hoverCloseTimer = null;
   let alertTimer = null;
   let activeAlert = null;
   let lastHitbox = null;
-  let hitboxRafPending = false;
 
   function clearHoverTimers() {
     if (hoverOpenTimer) {
@@ -32,14 +41,13 @@
     }
   }
 
-  function syncHitbox() {
-    const rect = islandEl.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
+  function sendHitbox(box) {
+    if (!box) return;
     const next = {
-      left: Math.round(rect.left),
-      top: Math.round(rect.top),
-      right: Math.round(rect.right),
-      bottom: Math.round(rect.bottom),
+      left: Math.round(box.left),
+      top: Math.round(box.top),
+      right: Math.round(box.right),
+      bottom: Math.round(box.bottom),
     };
     if (
       lastHitbox &&
@@ -54,26 +62,35 @@
     invoke('set_hitbox', next).catch(() => {});
   }
 
-  function scheduleHitboxSync() {
-    if (hitboxRafPending) return;
-    hitboxRafPending = true;
-    requestAnimationFrame(() => {
-      hitboxRafPending = false;
-      syncHitbox();
-    });
+  function syncHitboxFromDom() {
+    const rect = islandEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    sendHitbox(rect);
+  }
+
+  function sendTargetHitbox() {
+    if (uiState === 'expanded') {
+      sendHitbox(TARGET_HITBOX.expanded);
+    } else if (uiState === 'alert') {
+      sendHitbox(TARGET_HITBOX.alert);
+    } else {
+      sendHitbox(TARGET_HITBOX[compactModeClass] || TARGET_HITBOX['mode-idle']);
+    }
   }
 
   function setUiState(next) {
     if (uiState === next) return;
     uiState = next;
     invoke('set_expanded', { expanded: uiState === 'expanded' }).catch(() => {});
-    render();
+    updateClasses();
+    sendTargetHitbox();
   }
 
   function showAlert(payload) {
     if (uiState === 'expanded' || isHidden) return;
     activeAlert = payload;
     if (alertTimer) clearTimeout(alertTimer);
+    renderAlert();
     setUiState('alert');
     alertTimer = setTimeout(() => {
       alertTimer = null;
@@ -90,13 +107,16 @@
       .replaceAll('>', '&gt;');
   }
 
+  function isValidThumb(src) {
+    return typeof src === 'string' && src.startsWith('data:image/jpeg;base64,');
+  }
+
   function renderCompact() {
     const musicActive = musicMod.isCompactActive();
     const timerActive = timerMod.isCompactActive();
 
-    let modeClass = 'mode-idle';
     if (musicActive && timerActive) {
-      modeClass = 'mode-dual';
+      compactModeClass = 'mode-dual';
       compactSlot.innerHTML = `
         <div class="compact-row">
           <div class="compact-group">${musicMod.renderCompact()}</div>
@@ -105,21 +125,15 @@
         </div>
       `;
     } else if (musicActive) {
-      modeClass = 'mode-music';
+      compactModeClass = 'mode-music';
       compactSlot.innerHTML = `<div class="compact-row">${musicMod.renderCompact()}</div>`;
     } else if (timerActive) {
-      modeClass = 'mode-timer';
+      compactModeClass = 'mode-timer';
       compactSlot.innerHTML = `<div class="compact-row is-centered">${timerMod.renderCompact()}</div>`;
     } else {
-      compactSlot.innerHTML = '';
+      compactModeClass = 'mode-idle';
+      compactSlot.innerHTML = `<span class="idle-dot" aria-hidden="true"></span>`;
     }
-
-    islandEl.classList.remove('mode-idle', 'mode-music', 'mode-timer', 'mode-dual');
-    islandEl.classList.add(modeClass);
-  }
-
-  function isValidThumb(src) {
-    return typeof src === 'string' && src.startsWith('data:image/jpeg;base64,');
   }
 
   function renderAlert() {
@@ -164,21 +178,28 @@
     }
   }
 
-  function render() {
-    islandEl.classList.remove('state-compact', 'state-expanded', 'state-alert');
-    islandEl.classList.add(`state-${uiState}`);
+  function updateClasses() {
+    islandEl.classList.remove(
+      'state-compact',
+      'state-expanded',
+      'state-alert',
+      'mode-idle',
+      'mode-music',
+      'mode-timer',
+      'mode-dual'
+    );
+    islandEl.classList.add(`state-${uiState}`, compactModeClass);
     islandEl.classList.toggle('is-playing', musicMod.isPlaying());
+    islandEl.classList.toggle('has-timer', timerMod.isCompactActive());
     islandEl.classList.toggle('is-hidden', isHidden);
+  }
 
-    if (uiState === 'compact') {
-      renderCompact();
-    } else if (uiState === 'alert') {
-      renderAlert();
-    } else if (uiState === 'expanded') {
-      renderExpanded();
-    }
-
-    scheduleHitboxSync();
+  // Re-render slots ONLY when underlying data changes (never on open/close state flips)
+  function renderData() {
+    renderCompact();
+    renderExpanded();
+    updateClasses();
+    sendTargetHitbox();
   }
 
   // Block browser context menu and dropped files/links from navigating WebView2
@@ -198,15 +219,16 @@
     }
   });
 
-  // Track hitbox throughout CSS spring animations
-  islandEl.addEventListener('transitionend', scheduleHitboxSync);
-  if (typeof ResizeObserver !== 'undefined') {
-    new ResizeObserver(scheduleHitboxSync).observe(islandEl);
-  }
+  // Refine exact hitbox once the spring transition finishes
+  islandEl.addEventListener('transitionend', (e) => {
+    if (e.target === islandEl && (e.propertyName === 'width' || e.propertyName === 'height')) {
+      syncHitboxFromDom();
+    }
+  });
 
   // Initialize modules
-  const onChange = () => render();
-  sysMod.init({ onChange, onAlert: showAlert });
+  const onChange = () => renderData();
+  sysMod.init({ onChange });
   musicMod.init({
     onChange,
     onAlert: showAlert,
@@ -235,7 +257,7 @@
               alertTimer = null;
             }
             setUiState('expanded');
-          }, 150);
+          }, 140);
         }
       } else {
         if (hoverOpenTimer) {
@@ -246,7 +268,7 @@
           hoverCloseTimer = setTimeout(() => {
             hoverCloseTimer = null;
             setUiState('compact');
-          }, 400);
+          }, 360);
         }
       }
     });
@@ -269,18 +291,15 @@
         }
         uiState = 'compact';
         invoke('set_expanded', { expanded: false }).catch(() => {});
+        updateClasses();
       } else {
         timerMod.syncWallClock();
+        renderData();
       }
-      render();
     });
 
     await listen('media://update', ({ payload }) => {
       musicMod.setMedia(payload);
-    });
-
-    await listen('power://update', ({ payload }) => {
-      sysMod.setPower(payload);
     });
 
     await listen('config://update', ({ payload }) => {
@@ -291,7 +310,7 @@
       if (payload && payload.timerPresets) {
         timerMod.setPresets(payload.timerPresets);
       }
-      render();
+      renderData();
     });
 
     try {
@@ -300,9 +319,6 @@
         expandMode = init.config.expandMode || 'hover';
         timerMod.setPresets(init.config.timerPresets);
       }
-      if (init?.power) {
-        sysMod.setPower(init.power);
-      }
       if (init?.media) {
         musicMod.setMedia(init.media, { silent: true });
       }
@@ -310,7 +326,8 @@
       // Fallback to defaults if initial invoke fails
     }
 
-    render();
+    renderData();
+    requestAnimationFrame(syncHitboxFromDom);
   }
 
   bootstrap();

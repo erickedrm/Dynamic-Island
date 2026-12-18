@@ -1,13 +1,11 @@
 mod config;
 mod fullscreen;
 mod media;
-mod power;
 mod tray;
 mod window;
 
 use config::{load_config, save_config, AppConfig};
 use media::{send_media_command, spawn_media_monitor, MediaState};
-use power::{spawn_power_monitor, PowerState};
 use serde::Serialize;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -23,7 +21,6 @@ use window::{
 struct InitialState {
     config: AppConfig,
     media: MediaState,
-    power: PowerState,
 }
 
 #[tauri::command]
@@ -64,11 +61,6 @@ fn get_initial_state(state: State<'_, Arc<SharedState>>) -> InitialState {
             .clone(),
         media: state
             .media
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone(),
-        power: state
-            .power
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone(),
@@ -128,7 +120,6 @@ pub fn run() {
                 own_hwnd,
             );
             spawn_media_monitor(app.handle().clone(), Arc::clone(&state));
-            spawn_power_monitor(app.handle().clone(), Arc::clone(&state));
 
             // Keep window re-centered on DPI changes only (zero move-event recursion risk).
             let win_clone = win.clone();
