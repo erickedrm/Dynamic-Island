@@ -1,0 +1,13 @@
+{
+  "name": "dynamic-island",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Dynamic Island ligera para Windows con Tauri 2",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}
