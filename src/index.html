@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dynamic Island</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="stage">
+      <div
+        id="island"
+        class="island state-compact mode-idle"
+        role="region"
+        aria-label="Dynamic Island"
+      >
+        <div id="compact-slot" class="slot slot-compact"></div>
+        <div id="alert-slot" class="slot slot-alert"></div>
+        <div id="expanded-slot" class="slot slot-expanded"></div>
+      </div>
+    </main>
+
+    <audio id="ding-audio" src="assets/ding.wav" preload="none"></audio>
+
+    <script src="modules/registry.js"></script>
+    <script src="modules/system.js"></script>
+    <script src="modules/music.js"></script>
+    <script src="modules/timer.js"></script>
+    <script src="island.js"></script>
+  </body>
+</html>

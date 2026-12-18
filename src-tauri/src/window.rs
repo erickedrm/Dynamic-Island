@@ -1,0 +1,342 @@
+use crate::config::AppConfig;
+use crate::media::{MediaState, MediaThreadMsg};
+use crate::power::PowerState;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+};
+use webview2_com::TrySuspendCompletedHandler;
+use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+};
+use windows_core::Interface;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct Hitbox {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+impl Default for Hitbox {
+    fn default() -> Self {
+        Self {
+            left: 152.0,
+            top: 8.0,
+            right: 268.0,
+            bottom: 38.0,
+        }
+    }
+}
+
+pub struct SharedState {
+    pub config: Mutex<AppConfig>,
+    pub config_path: PathBuf,
+    pub hitbox: Mutex<Hitbox>,
+    pub expanded: AtomicBool,
+    pub hidden: AtomicBool,
+    pub vis_notify: (Mutex<bool>, Condvar),
+    pub game_mode: AtomicBool,
+    pub user_hidden: AtomicBool,
+    pub fullscreen_hidden: AtomicBool,
+    pub power: Mutex<PowerState>,
+    pub media: Mutex<MediaState>,
+    pub media_tx: Mutex<Option<Sender<MediaThreadMsg>>>,
+}
+
+impl SharedState {
+    pub fn new(config: AppConfig, config_path: PathBuf) -> Self {
+        Self {
+            config: Mutex::new(config),
+            config_path,
+            hitbox: Mutex::new(Hitbox::default()),
+            expanded: AtomicBool::new(false),
+            hidden: AtomicBool::new(false),
+            vis_notify: (Mutex::new(false), Condvar::new()),
+            game_mode: AtomicBool::new(false),
+            user_hidden: AtomicBool::new(false),
+            fullscreen_hidden: AtomicBool::new(false),
+            power: Mutex::new(PowerState {
+                has_battery: false,
+                percent: 100,
+                charging: true,
+                charger_changed: false,
+            }),
+            media: Mutex::new(MediaState::default()),
+            media_tx: Mutex::new(None),
+        }
+    }
+}
+
+/// Applies WS_EX_NOACTIVATE and WS_EX_TOOLWINDOW so clicking never steals keyboard focus.
+pub fn apply_noactivate_styles(win: &WebviewWindow) {
+    if let Ok(hwnd) = win.hwnd() {
+        let hwnd = HWND(hwnd.0);
+        unsafe {
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            let next = ex | (WS_EX_NOACTIVATE.0 as i32) | (WS_EX_TOOLWINDOW.0 as i32);
+            SetWindowLongW(hwnd, GWL_EXSTYLE, next);
+        }
+    }
+}
+
+/// Centers the fixed-size window at the top of the primary monitor without stealing focus.
+pub fn position_top_center(win: &WebviewWindow) {
+    let Ok(Some(mon)) = win.primary_monitor() else {
+        return;
+    };
+    let mon_pos = mon.position();
+    let mon_size = mon.size();
+    let Ok(win_size) = win.outer_size() else {
+        return;
+    };
+    let x = mon_pos.x + (mon_size.width as i32 - win_size.width as i32) / 2;
+    let y = mon_pos.y;
+    let _ = win.set_position(PhysicalPosition::new(x, y));
+
+    if let Ok(hwnd) = win.hwnd() {
+        unsafe {
+            let _ = SetWindowPos(
+                HWND(hwnd.0),
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
+/// Asks WebView2 to release idle memory when supported by the installed runtime.
+pub fn set_low_memory_mode(win: &WebviewWindow) {
+    let _ = win.with_webview(|wv| unsafe {
+        if let Ok(core) = wv.controller().CoreWebView2() {
+            if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+                let _ =
+                    core19.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+            }
+        }
+    });
+}
+
+fn suspend_webview(win: &WebviewWindow) {
+    let _ = win.with_webview(|wv| unsafe {
+        if let Ok(core) = wv.controller().CoreWebView2() {
+            if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+                let handler = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+                let _ = core3.TrySuspend(&handler);
+            }
+        }
+    });
+}
+
+fn resume_webview(win: &WebviewWindow) {
+    let _ = win.with_webview(|wv| unsafe {
+        if let Ok(core) = wv.controller().CoreWebView2() {
+            if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+                let _ = core3.Resume();
+            }
+        }
+    });
+}
+
+pub fn set_fullscreen_hidden(app: &AppHandle, state: &SharedState, val: bool) {
+    let prev = state.fullscreen_hidden.swap(val, Ordering::Relaxed);
+    if prev != val {
+        sync_visibility(app, state);
+    }
+}
+
+pub fn set_user_hidden(app: &AppHandle, state: &SharedState, val: bool) {
+    let prev = state.user_hidden.swap(val, Ordering::Relaxed);
+    if prev != val {
+        sync_visibility(app, state);
+    }
+}
+
+pub fn toggle_user_hidden(app: &AppHandle, state: &SharedState) -> bool {
+    let next = !state.user_hidden.load(Ordering::Relaxed);
+    set_user_hidden(app, state, next);
+    next
+}
+
+pub fn set_game_mode(app: &AppHandle, state: &SharedState, val: bool) {
+    let prev = state.game_mode.swap(val, Ordering::Relaxed);
+    if prev != val {
+        sync_visibility(app, state);
+    }
+}
+
+/// Shows or hides+suspends the island based on user toggle, game mode, and fullscreen state.
+pub fn sync_visibility(app: &AppHandle, state: &SharedState) {
+    let should_hide = state.game_mode.load(Ordering::Relaxed)
+        || state.user_hidden.load(Ordering::Relaxed)
+        || state.fullscreen_hidden.load(Ordering::Relaxed);
+
+    let prev_hidden = state.hidden.swap(should_hide, Ordering::Relaxed);
+    if prev_hidden == should_hide {
+        return;
+    }
+
+    {
+        let (lock, cvar) = &state.vis_notify;
+        let mut hidden_guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *hidden_guard = should_hide;
+        cvar.notify_all();
+    }
+
+    let Some(win) = app.get_webview_window("island") else {
+        return;
+    };
+
+    if should_hide {
+        let _ = app.emit("island://visibility", false);
+        let _ = win.set_ignore_cursor_events(true);
+        let _ = win.hide();
+        suspend_webview(&win);
+    } else {
+        resume_webview(&win);
+        position_top_center(&win);
+        let _ = win.show();
+        if let Ok(hwnd) = win.hwnd() {
+            unsafe {
+                let _ = SetWindowPos(
+                    HWND(hwnd.0),
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+        let _ = app.emit("island://visibility", true);
+    }
+}
+
+/// Adaptive cursor tracker: 500ms when hidden, 250ms when far, 30ms near the island.
+/// Avoids global mouse hooks so games never experience input latency.
+pub fn spawn_cursor_tracker(app: AppHandle, state: Arc<SharedState>) {
+    std::thread::Builder::new()
+        .name("cursor-tracker".to_string())
+        .spawn(move || {
+            let mut cursor_ignoring = true;
+            let mut was_inside = false;
+            let mut was_lbutton_down = false;
+            let mut last_outside_emit = Instant::now() - Duration::from_secs(1);
+
+            loop {
+                if state.hidden.load(Ordering::Relaxed) {
+                    if was_inside {
+                        was_inside = false;
+                        let _ = app.emit("island://hover", false);
+                    }
+                    cursor_ignoring = true;
+                    let (lock, cvar) = &state.vis_notify;
+                    let mut hidden_guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    while *hidden_guard {
+                        hidden_guard = cvar.wait(hidden_guard).unwrap_or_else(|e| e.into_inner());
+                    }
+                    continue;
+                }
+
+                let Some(win) = app.get_webview_window("island") else {
+                    std::thread::sleep(Duration::from_millis(500));
+                    continue;
+                };
+
+                let mut pt = POINT::default();
+                if unsafe { GetCursorPos(&mut pt) }.is_err() {
+                    std::thread::sleep(Duration::from_millis(250));
+                    continue;
+                }
+
+                let Ok(pos) = win.outer_position() else {
+                    std::thread::sleep(Duration::from_millis(250));
+                    continue;
+                };
+                let scale = win.scale_factor().unwrap_or(1.0);
+                let rx = (pt.x - pos.x) as f64 / scale;
+                let ry = (pt.y - pos.y) as f64 / scale;
+
+                let near = (-60.0..=480.0).contains(&rx) && (-20.0..=280.0).contains(&ry);
+                if !near {
+                    if !cursor_ignoring {
+                        let _ = win.set_ignore_cursor_events(true);
+                        cursor_ignoring = true;
+                    }
+                    if was_inside {
+                        was_inside = false;
+                        let _ = app.emit("island://hover", false);
+                    }
+                    if state.expanded.load(Ordering::Relaxed) {
+                        let down = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0;
+                        if down
+                            && !was_lbutton_down
+                            && last_outside_emit.elapsed() > Duration::from_millis(180)
+                        {
+                            last_outside_emit = Instant::now();
+                            let _ = app.emit("island://outside-click", ());
+                        }
+                        was_lbutton_down = down;
+                    } else {
+                        was_lbutton_down = false;
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
+                    continue;
+                }
+
+                let hb = *state.hitbox.lock().unwrap_or_else(|e| e.into_inner());
+                let pad = if state.expanded.load(Ordering::Relaxed) {
+                    4.0
+                } else {
+                    0.0
+                };
+                let inside = rx >= (hb.left - pad)
+                    && rx <= (hb.right + pad)
+                    && ry >= (hb.top - pad)
+                    && ry <= (hb.bottom + pad);
+
+                if inside != was_inside {
+                    was_inside = inside;
+                    let _ = app.emit("island://hover", inside);
+                }
+
+                let want_ignore = !inside;
+                if want_ignore != cursor_ignoring {
+                    let _ = win.set_ignore_cursor_events(want_ignore);
+                    cursor_ignoring = want_ignore;
+                }
+
+                if !inside && state.expanded.load(Ordering::Relaxed) {
+                    let down = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0;
+                    if down
+                        && !was_lbutton_down
+                        && last_outside_emit.elapsed() > Duration::from_millis(180)
+                    {
+                        last_outside_emit = Instant::now();
+                        let _ = app.emit("island://outside-click", ());
+                    }
+                    was_lbutton_down = down;
+                } else {
+                    was_lbutton_down = false;
+                }
+
+                std::thread::sleep(Duration::from_millis(30));
+            }
+        })
+        .expect("failed to spawn cursor tracker thread");
+}

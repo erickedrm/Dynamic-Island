@@ -1,0 +1,568 @@
+:root {
+  --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --bg: #000000;
+  --border: rgba(255, 255, 255, 0.1);
+  --text: #f5f5f7;
+  --muted: #9a9aa4;
+  --accent: #30d158;
+  --accent-blue: #0a84ff;
+  --accent-amber: #ff9f0a;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.stage {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 8px;
+  pointer-events: none;
+}
+
+.island {
+  position: relative;
+  pointer-events: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  transform-origin: top center;
+  transition:
+    width 420ms var(--ease-spring),
+    height 420ms var(--ease-spring),
+    border-radius 420ms var(--ease-spring),
+    box-shadow 360ms ease,
+    border-color 240ms ease;
+}
+
+/* Compact sizes */
+.island.state-compact.mode-idle {
+  width: 116px;
+  height: 30px;
+  border-radius: 15px;
+  cursor: pointer;
+}
+
+.island.state-compact.mode-idle::after {
+  content: "";
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  transform: translateY(-50%);
+}
+
+.island.state-compact.mode-music {
+  width: 196px;
+  height: 32px;
+  border-radius: 16px;
+  cursor: pointer;
+}
+
+.island.state-compact.mode-timer {
+  width: 154px;
+  height: 32px;
+  border-radius: 16px;
+  cursor: pointer;
+}
+
+.island.state-compact.mode-dual {
+  width: 244px;
+  height: 32px;
+  border-radius: 16px;
+  cursor: pointer;
+}
+
+/* Alert state */
+.island.state-alert {
+  width: 296px;
+  height: 46px;
+  border-radius: 23px;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+}
+
+/* Expanded state */
+.island.state-expanded {
+  width: 368px;
+  height: 184px;
+  border-radius: 26px;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.58);
+}
+
+/* Slots */
+.slot {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+
+.island.state-compact .slot-compact,
+.island.state-alert .slot-alert,
+.island.state-expanded .slot-expanded {
+  opacity: 1;
+  pointer-events: auto;
+  transition: opacity 240ms ease 80ms;
+}
+
+/* Compact inner layout */
+.compact-row {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  gap: 8px;
+}
+
+.compact-row.is-centered {
+  justify-content: center;
+}
+
+.compact-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.compact-divider {
+  width: 1px;
+  height: 14px;
+  background: rgba(255, 255, 255, 0.16);
+  flex-shrink: 0;
+}
+
+.mini-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  object-fit: cover;
+  background: #1c1c1f;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mini-title {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 112px;
+}
+
+.island.mode-dual .mini-title {
+  max-width: 68px;
+}
+
+/* Audio equalizer bars (animate ONLY when playing and visible) */
+.eq {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.eq-bar {
+  width: 2.5px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--accent);
+  transform-origin: bottom center;
+  transform: scaleY(0.28);
+}
+
+.island.is-playing:not(.is-hidden) .eq-bar:nth-child(1) {
+  animation: eq-bounce 760ms ease-in-out infinite alternate;
+}
+
+.island.is-playing:not(.is-hidden) .eq-bar:nth-child(2) {
+  animation: eq-bounce 620ms ease-in-out 180ms infinite alternate;
+}
+
+.island.is-playing:not(.is-hidden) .eq-bar:nth-child(3) {
+  animation: eq-bounce 840ms ease-in-out 90ms infinite alternate;
+}
+
+@keyframes eq-bounce {
+  from {
+    transform: scaleY(0.26);
+  }
+  to {
+    transform: scaleY(0.98);
+  }
+}
+
+/* Compact timer */
+.timer-compact {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.timer-ring {
+  width: 18px;
+  height: 18px;
+  transform: rotate(-90deg);
+  flex-shrink: 0;
+}
+
+.timer-ring-bg {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.16);
+  stroke-width: 2.4;
+}
+
+.timer-ring-fg {
+  fill: none;
+  stroke: var(--accent-amber);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 250ms linear;
+}
+
+.timer-digits {
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent-amber);
+}
+
+/* Alert layout */
+.alert-row {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+}
+
+.alert-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  object-fit: cover;
+  background: rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 13px;
+}
+
+.alert-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.alert-title {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.alert-sub {
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Expanded layout */
+.expanded-wrap {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 12px 15px 13px;
+  gap: 10px;
+}
+
+.exp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.exp-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.exp-clock {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.battery-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+}
+
+.battery-pill.is-charging {
+  color: var(--accent);
+}
+
+.btn-close {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.btn-close:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--text);
+}
+
+/* Music card inside expanded */
+.music-card {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.music-cover {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  object-fit: cover;
+  background: #1a1a1f;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.music-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.music-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.music-artist {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+
+.music-app {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 9.5px;
+  color: rgba(255, 255, 255, 0.65);
+  background: rgba(255, 255, 255, 0.08);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.music-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ctrl-btn {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 140ms ease, transform 100ms ease;
+}
+
+.ctrl-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.ctrl-btn:active {
+  transform: scale(0.92);
+}
+
+.ctrl-btn.primary {
+  width: 32px;
+  height: 32px;
+  background: #ffffff;
+  color: #000000;
+}
+
+.ctrl-btn.primary:hover {
+  background: #e5e5ea;
+}
+
+.music-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+/* Timer row inside expanded */
+.timer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.timer-presets {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  justify-content: space-between;
+}
+
+.timer-label {
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-right: 2px;
+}
+
+.chip-btn {
+  border: none;
+  border-radius: 999px;
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 500;
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--text);
+  cursor: pointer;
+  transition: background 140ms ease, transform 100ms ease;
+}
+
+.chip-btn:hover {
+  background: rgba(255, 255, 255, 0.19);
+}
+
+.chip-btn:active {
+  transform: scale(0.95);
+}
+
+.chip-btn.pomodoro {
+  background: rgba(255, 159, 10, 0.18);
+  color: var(--accent-amber);
+}
+
+.chip-btn.pomodoro:hover {
+  background: rgba(255, 159, 10, 0.3);
+}
+
+.timer-active-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.timer-big {
+  font-variant-numeric: tabular-nums;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--accent-amber);
+}
+
+.timer-phase {
+  font-size: 10px;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.08);
+  padding: 2px 6px;
+  border-radius: 999px;
+}
+
+.timer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .island,
+  .slot,
+  .timer-ring-fg,
+  .ctrl-btn,
+  .chip-btn {
+    transition: none !important;
+  }
+  .island.is-playing .eq-bar {
+    animation: none !important;
+    transform: scaleY(0.65);
+  }
+}
