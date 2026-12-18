@@ -17,7 +17,7 @@ use windows::Win32::System::DataExchange::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{
-    GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE, GMEM_ZEROINIT,
+    GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE, GMEM_ZEROINIT,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Shell::DROPFILES;
@@ -114,12 +114,14 @@ fn is_sensitive_clipboard() -> bool {
         if fmt_history != 0 && IsClipboardFormatAvailable(fmt_history).is_ok() {
             if let Ok(h) = GetClipboardData(fmt_history) {
                 let hmem = HGLOBAL(h.0);
-                let ptr = GlobalLock(hmem) as *const u32;
-                if !ptr.is_null() {
-                    let allowed = *ptr != 0;
-                    let _ = GlobalUnlock(hmem);
-                    if !allowed {
-                        return true;
+                if GlobalSize(hmem) >= std::mem::size_of::<u32>() {
+                    let ptr = GlobalLock(hmem) as *const u32;
+                    if !ptr.is_null() {
+                        let allowed = *ptr != 0;
+                        let _ = GlobalUnlock(hmem);
+                        if !allowed {
+                            return true;
+                        }
                     }
                 }
             }
@@ -141,12 +143,13 @@ fn read_clipboard_text(hwnd: HWND) -> Option<String> {
             None
         } else if let Ok(handle) = GetClipboardData(CF_UNICODETEXT) {
             let hmem = HGLOBAL(handle.0);
+            let max_u16 = (GlobalSize(hmem) / std::mem::size_of::<u16>()).min(MAX_STORED_CHARS * 2);
             let ptr = GlobalLock(hmem) as *const u16;
-            let text = if ptr.is_null() {
+            let text = if ptr.is_null() || max_u16 == 0 {
                 None
             } else {
                 let mut len = 0usize;
-                while len < MAX_STORED_CHARS * 2 && *ptr.add(len) != 0 {
+                while len < max_u16 && *ptr.add(len) != 0 {
                     len += 1;
                 }
                 let slice = std::slice::from_raw_parts(ptr, len);

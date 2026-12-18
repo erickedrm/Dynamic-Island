@@ -429,6 +429,26 @@
     await listen('shelf://update', ({ payload }) => shelfMod.setItems(payload));
     await listen('clipboard://update', ({ payload }) => clipMod.setItems(payload));
 
+    await listen('update://available', ({ payload }) => {
+      if (payload?.version) {
+        showAlert({
+          iconText: '✨',
+          title: `Actualización ${payload.version} disponible`,
+          subtitle: 'Ábrela desde el menú de la bandeja',
+          duration: 3500,
+        });
+      }
+    });
+
+    await listen('update://uptodate', ({ payload: ver }) => {
+      showAlert({
+        iconText: '✓',
+        title: 'Dynamic Island al día',
+        subtitle: `Versión actual v${ver || '0.1.0'}`,
+        duration: 2400,
+      });
+    });
+
     await listen('config://update', ({ payload }) => {
       if (payload && payload.expandMode) {
         expandMode = payload.expandMode;

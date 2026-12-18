@@ -3,6 +3,7 @@ use crate::config::AppConfig;
 use crate::media::{MediaState, MediaThreadMsg};
 use crate::privacy::PrivacyState;
 use crate::shelf::ShelfItem;
+use crate::updater::UpdateInfo;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -62,6 +63,7 @@ pub struct SharedState {
     pub shelf: Mutex<Vec<ShelfItem>>,
     pub shelf_seq: Mutex<u64>,
     pub ghost_until: Mutex<Option<Instant>>,
+    pub latest_update: Mutex<Option<UpdateInfo>>,
 }
 
 impl SharedState {
@@ -87,6 +89,7 @@ impl SharedState {
             shelf: Mutex::new(Vec::new()),
             shelf_seq: Mutex::new(0),
             ghost_until: Mutex::new(None),
+            latest_update: Mutex::new(None),
         }
     }
 }

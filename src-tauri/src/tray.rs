@@ -1,4 +1,5 @@
 use crate::config::save_config;
+use crate::updater;
 use crate::window::{set_game_mode, toggle_user_hidden, SharedState};
 use std::sync::Arc;
 use tauri::image::Image;
@@ -10,7 +11,10 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 const TRAY_ICON_BYTES: &[u8] = include_bytes!("../icons/tray.png");
 
-pub fn setup_tray_and_shortcut(app: &AppHandle, state: Arc<SharedState>) -> tauri::Result<()> {
+pub fn setup_tray_and_shortcut(
+    app: &AppHandle,
+    state: Arc<SharedState>,
+) -> tauri::Result<MenuItem<tauri::Wry>> {
     let cfg = state
         .config
         .lock()
@@ -64,6 +68,13 @@ pub fn setup_tray_and_shortcut(app: &AppHandle, state: Arc<SharedState>) -> taur
         cfg.autostart,
         None::<&str>,
     )?;
+    let check_updates = MenuItem::with_id(
+        app,
+        "check_updates",
+        "Buscar actualizaciones",
+        true,
+        None::<&str>,
+    )?;
     let quit_item = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
 
     let menu = Menu::with_items(
@@ -78,6 +89,7 @@ pub fn setup_tray_and_shortcut(app: &AppHandle, state: Arc<SharedState>) -> taur
             &game_mode,
             &autostart,
             &PredefinedMenuItem::separator(app)?,
+            &check_updates,
             &quit_item,
         ],
     )?;
@@ -90,6 +102,7 @@ pub fn setup_tray_and_shortcut(app: &AppHandle, state: Arc<SharedState>) -> taur
     let peek_ref = peek_mode.clone();
     let game_ref = game_mode.clone();
     let auto_ref = autostart.clone();
+    let update_ref = check_updates.clone();
 
     TrayIconBuilder::with_id("island-tray")
         .icon(icon)
@@ -149,6 +162,23 @@ pub fn setup_tray_and_shortcut(app: &AppHandle, state: Arc<SharedState>) -> taur
                     let _ = save_config(&state_menu.config_path, &cfg);
                 }
             }
+            "check_updates" => {
+                let cached = state_menu
+                    .latest_update
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                if let Some(info) = cached {
+                    updater::open_release_page(&info.url);
+                } else {
+                    updater::check_for_updates(
+                        app.clone(),
+                        Arc::clone(&state_menu),
+                        Some(update_ref.clone()),
+                        true,
+                    );
+                }
+            }
             "quit" => {
                 app.exit(0);
             }
@@ -167,5 +197,5 @@ pub fn setup_tray_and_shortcut(app: &AppHandle, state: Arc<SharedState>) -> taur
                 }
             });
 
-    Ok(())
+    Ok(check_updates)
 }

@@ -6,6 +6,7 @@ mod media;
 mod privacy;
 mod shelf;
 mod tray;
+mod updater;
 mod window;
 
 use clipboard::ClipItem;
@@ -96,8 +97,12 @@ fn shelf_start_drag(
 }
 
 #[tauri::command]
-fn shelf_copy_file(state: State<'_, Arc<SharedState>>, id: u64) -> Result<(), String> {
-    shelf::copy_item_to_clipboard(&state, id)
+fn shelf_copy_file(
+    app: AppHandle,
+    state: State<'_, Arc<SharedState>>,
+    id: u64,
+) -> Result<(), String> {
+    shelf::copy_item_to_clipboard(&app, &state, id)
 }
 
 #[tauri::command]
@@ -200,7 +205,7 @@ pub fn run() {
 
             let own_hwnd = win.hwnd().map(|h| h.0 as isize).unwrap_or(0);
 
-            tray::setup_tray_and_shortcut(app.handle(), Arc::clone(&state))?;
+            let update_item = tray::setup_tray_and_shortcut(app.handle(), Arc::clone(&state))?;
             awake::spawn_awake_keeper(Arc::clone(&state));
             clipboard::spawn_clipboard_monitor(app.handle().clone(), Arc::clone(&state));
             privacy::spawn_privacy_monitor(app.handle().clone(), Arc::clone(&state));
@@ -211,6 +216,11 @@ pub fn run() {
                 own_hwnd,
             );
             spawn_media_monitor(app.handle().clone(), Arc::clone(&state));
+            updater::spawn_startup_update_check(
+                app.handle().clone(),
+                Arc::clone(&state),
+                update_item,
+            );
 
             // Keep window re-centered on DPI changes and handle native OS file drag-drop.
             let win_clone = win.clone();

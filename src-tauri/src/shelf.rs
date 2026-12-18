@@ -2,7 +2,7 @@ use crate::clipboard::copy_files_to_clipboard;
 use crate::window::SharedState;
 use serde::Serialize;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 use windows::core::{implement, BOOL, HRESULT, HSTRING};
@@ -142,7 +142,7 @@ pub fn clear_items(app: &AppHandle, state: &SharedState) {
     let _ = app.emit("shelf://update", &empty);
 }
 
-pub fn copy_item_to_clipboard(state: &SharedState, id: u64) -> Result<(), String> {
+pub fn copy_item_to_clipboard(app: &AppHandle, state: &SharedState, id: u64) -> Result<(), String> {
     let path = {
         let guard = state.shelf.lock().unwrap_or_else(|e| e.into_inner());
         guard
@@ -153,6 +153,10 @@ pub fn copy_item_to_clipboard(state: &SharedState, id: u64) -> Result<(), String
     let Some(p) = path else {
         return Err("Archivo no encontrado".to_string());
     };
+    if !p.exists() {
+        remove_item(app, state, id);
+        return Err("El archivo ya no existe".to_string());
+    }
     copy_files_to_clipboard(&[p])
 }
 
@@ -165,6 +169,10 @@ pub fn start_drag_out(app: &AppHandle, state: &Arc<SharedState>, id: u64) -> Res
     let Some(path_str) = path_str else {
         return Err("Archivo no encontrado".to_string());
     };
+    if !Path::new(&path_str).exists() {
+        remove_item(app, state, id);
+        return Err("El archivo ya no existe".to_string());
+    }
 
     let app_handle = app.clone();
     app.run_on_main_thread(move || {

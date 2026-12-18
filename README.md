@@ -1,25 +1,65 @@
-# Dynamic Island para Windows (v1)
+# Dynamic Island para Windows
 
-Cápsula flotante ligera para Windows 11 hecha con **Tauri 2** (Rust + WebView2) y HTML/CSS/JS puro.
+Una cápsula flotante estilo **Liquid Glass** para Windows 10/11 hecha con **Tauri 2 (Rust + WebView2)** y HTML/CSS/JS puro, diseñada para estar siempre activa sin estorbar ni gastar recursos.
 
-## Qué incluye la v1
-- **Cápsula inteligente en reposo:** minimalista cuando no hay nada activo; muestra portada + ecualizador cuando hay música, anillo + cuenta regresiva cuando hay temporizador, o ambos lado a lado.
-- **Control de música del sistema (SMTC):** lee Spotify, YouTube (Chrome/Edge), VLC, etc. por eventos, con portada, ⏮ ⏯ ⏭ y alerta breve al cambiar de canción.
-- **Temporizador y Pomodoro:** presets de 5, 15, 25 min y Pomodoro 25+5, basados en reloj del sistema (no se desfasan si se oculta o suspende).
-- **Sin estorbar:** los clics atraviesan la zona transparente, no roba el foco (`WS_EX_NOACTIVATE`) y se oculta automáticamente al detectar juegos o video en pantalla completa (suspendiendo WebView2 para liberar GPU y RAM).
-- **Menú en la bandeja:** cambia al instante entre *Abrir al pasar el mouse* o *Abrir al dar clic*, *Modo juego*, *Arrancar con Windows* y *Mostrar / Ocultar* (`Ctrl + Alt + I`).
+## Características
+- **Ultraligera:** ~35–52 MB de RAM promedio total (incluyendo subprocesos de WebView2) y < 0.2 % de CPU en reposo.
+- **Modo Delgado (*Peek*, activo por defecto):** se integra arriba al borde (`y = 0`) con `8 px` en reposo o `18 px` con música/timer, sin tapar las pestañas de Chrome, Edge o VS Code. Puedes alternar al modo flotante desde la bandeja.
+- **Modo Fantasma (clic a través):** mantén presionada la tecla **`Alt`** o haz **clic derecho** sobre la cápsula (4 segundos) para hacer clic directo en pestañas o botones detrás de ella.
+- **Control de música del sistema (SMTC):** Spotify, YouTube en Chrome/Edge, VLC, Apple Music, etc., por eventos, con portada, ecualizador verde animado y botones ⏮ ⏯ ⏭.
+- **Temporizador y Pomodoro:** presets de 5, 15, 25 min y Pomodoro 25+5 basados en reloj del sistema (sin desfase aunque ocultes la isla o suspendas la PC).
+- **Estante rápido de archivos (*Drop Shelf*):** arrastra archivos o carpetas hacia arriba para guardarlos temporalmente (hasta 6) y volverlos a arrastrar hacia otra ventana o copiarlos con `📋` (`Ctrl+V`).
+- **Historial corto del portapapeles (*Notas*):** guarda los últimos 6 textos copiados en memoria (con `0 %` CPU por evento `WM_CLIPBOARDUPDATE` e ignorando contenido sensible de gestores de contraseñas).
+- **Privacidad de Micrófono / Cámara + Mute global:** indicador cuando alguna app usa micrófono o cámara y botón `🎙️ / 🔇` en 1 clic a nivel sistema.
+- **Modo Café (`☕`):** evita que la pantalla se suspenda durante descargas o presentaciones.
+- **No estorba en juegos:** detecta juegos D3D, aplicaciones *borderless* y video en pantalla completa y oculta + suspende WebView2 automáticamente.
+- **Actualizaciones desde GitHub:** revisa una vez al iniciar o desde *Buscar actualizaciones* en la bandeja del sistema.
 
-## Comandos
+---
+
+## Instalación (para usuarios)
+1. Descarga el instalador **`Dynamic Island_x.x.x_x64-setup.exe`** (~1.4 MB) desde [GitHub Releases](https://github.com/erickedrm/Dynamic-Island/releases/latest).
+2. **Aviso de Windows SmartScreen:** como es un proyecto abierto sin firma digital comercial, la primera vez Windows puede mostrar *"Windows protegió su PC"*. Haz clic en **Más información → Ejecutar de todas formas** (puedes verificar el hash en `SHA256SUMS.txt` del Release o revisar los workflows públicos de compilación).
+3. En Windows 10/11 funciona directo; si falta WebView2, el instalador lo descarga automáticamente.
+
+### Atajos y controles
+- **`Ctrl + Alt + I`:** mostrar u ocultar la isla manualmente.
+- **Mantener `Alt` o clic derecho en la cápsula:** Modo Fantasma (deja pasar los clics).
+- **Ícono junto al reloj (bandeja):** cambiar entre *Abrir al pasar el mouse* / *Abrir al dar clic*, *Modo delgado*, *Modo juego*, *Arrancar con Windows* (desactivado por defecto) y *Buscar actualizaciones*.
+
+---
+
+## Privacidad y seguridad
+- **Sin telemetría ni servidores externos:** el CSP bloquea conexiones salientes (`connect-src 'none'`). La única petición de red ocurre en Rust (HTTPS hacia `api.github.com`) para comprobar si existe una versión nueva.
+- El historial del portapapeles vive **solo en RAM** (máximo 6 textos) y respeta las banderas de Windows `ExcludeClipboardContentFromMonitorProcessing` y `CanIncludeInClipboardHistory` para no capturar contraseñas.
+
+---
+
+## Desarrollo local y compilación
+
+Requisitos: Windows 10/11, Node.js 22+, Rust (`rustup`) y Visual Studio Build Tools (C++).
 
 ```powershell
 npm install
-npm run dev       # modo desarrollo
-npm run build     # compila release + instalador NSIS
+npm run dev       # ejecutar en modo desarrollo
+npm run build     # compilar binario release e instalador NSIS
 ```
 
-## Pruebas y medición de consumo
-
+### Pruebas y medición de consumo
 ```powershell
+cargo fmt --check --manifest-path src-tauri/Cargo.toml
+cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml
-powershell -ExecutionPolicy Bypass -File scripts/measure.ps1 -Seconds 60
+powershell -ExecutionPolicy Bypass -File scripts/measure.ps1 -Seconds 30
 ```
+
+### Publicar una nueva versión en GitHub
+Actualiza la versión en `package.json`, `src-tauri/Cargo.toml` y `src-tauri/tauri.conf.json`, y sube un tag:
+```powershell
+git tag v0.1.0
+git push origin v0.1.0
+```
+GitHub Actions ejecutará pruebas, compilará el instalador NSIS y publicará el Release automáticamente con su `SHA256SUMS.txt`.
+
+## Licencia
+[MIT](LICENSE)

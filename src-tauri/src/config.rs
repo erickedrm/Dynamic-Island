@@ -26,7 +26,7 @@ fn default_peek_mode() -> bool {
 }
 
 fn default_autostart() -> bool {
-    true
+    false
 }
 
 fn default_shortcut() -> String {
@@ -122,7 +122,7 @@ mod tests {
         let cfg = AppConfig::default();
         assert_eq!(cfg.expand_mode, "hover");
         assert!(cfg.peek_mode);
-        assert!(cfg.autostart);
+        assert!(!cfg.autostart);
         assert_eq!(cfg.shortcut, "Ctrl+Alt+I");
         assert_eq!(cfg.timer_presets, vec![5, 15, 25]);
     }

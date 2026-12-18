@@ -214,6 +214,40 @@ fn read_mic_mute() -> (bool, bool) {
     .unwrap_or((false, false))
 }
 
+fn read_mic_mute_with(enumerator: Option<&IMMDeviceEnumerator>) -> (bool, bool) {
+    let Some(en) = enumerator else {
+        return (false, false);
+    };
+    unsafe {
+        let Ok(device) = en
+            .GetDefaultAudioEndpoint(eCapture, eCommunications)
+            .or_else(|_| en.GetDefaultAudioEndpoint(eCapture, eConsole))
+        else {
+            return (false, false);
+        };
+        let Ok(vol) = device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) else {
+            return (false, false);
+        };
+        let muted = vol.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+        (true, muted)
+    }
+}
+
+fn read_privacy_state_with(enumerator: Option<&IMMDeviceEnumerator>) -> PrivacyState {
+    let (mic_active, mic_app) = detect_capability_in_use("microphone");
+    let (cam_active, cam_app) = detect_capability_in_use("webcam");
+    let (has_mic, mic_muted) = read_mic_mute_with(enumerator);
+
+    PrivacyState {
+        mic_active,
+        cam_active,
+        mic_app,
+        cam_app,
+        mic_muted,
+        has_mic,
+    }
+}
+
 fn read_privacy_state() -> PrivacyState {
     let (mic_active, mic_app) = detect_capability_in_use("microphone");
     let (cam_active, cam_app) = detect_capability_in_use("webcam");
@@ -244,7 +278,7 @@ pub fn toggle_mic_mute(app: &AppHandle, state: &SharedState) -> PrivacyState {
     next
 }
 
-/// Polls mic/cam ConsentStore + endpoint mute every 2.5s; skips when hidden manually or in game mode.
+/// Polls mic/cam ConsentStore + endpoint mute every 2.5s; skips when hidden (games/manual).
 pub fn spawn_privacy_monitor(app: AppHandle, state: Arc<SharedState>) {
     let initial = read_privacy_state();
     {
@@ -256,15 +290,33 @@ pub fn spawn_privacy_monitor(app: AppHandle, state: Arc<SharedState>) {
     std::thread::Builder::new()
         .name("privacy-monitor".to_string())
         .spawn(move || {
+            struct ComGuard(bool);
+            impl Drop for ComGuard {
+                fn drop(&mut self) {
+                    if self.0 {
+                        unsafe { CoUninitialize() };
+                    }
+                }
+            }
+            let _com_guard =
+                ComGuard(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok());
+            let mut enumerator: Option<IMMDeviceEnumerator> =
+                unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.ok();
+
             let mut prev = initial;
             loop {
                 std::thread::sleep(Duration::from_millis(2500));
-                if state.user_hidden.load(Ordering::Relaxed)
+                if state.hidden.load(Ordering::Relaxed)
+                    || state.user_hidden.load(Ordering::Relaxed)
                     || state.game_mode.load(Ordering::Relaxed)
                 {
                     continue;
                 }
-                let next = read_privacy_state();
+                if enumerator.is_none() {
+                    enumerator =
+                        unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.ok();
+                }
+                let next = read_privacy_state_with(enumerator.as_ref());
                 if next != prev {
                     {
                         let mut guard = state.privacy.lock().unwrap_or_else(|e| e.into_inner());
