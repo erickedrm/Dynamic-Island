@@ -111,6 +111,11 @@ fn shelf_clear(app: AppHandle, state: State<'_, Arc<SharedState>>) {
 }
 
 #[tauri::command]
+fn trigger_ghost(state: State<'_, Arc<SharedState>>, duration_ms: u64) {
+    window::trigger_temp_ghost(&state, duration_ms);
+}
+
+#[tauri::command]
 fn get_initial_state(state: State<'_, Arc<SharedState>>) -> InitialState {
     InitialState {
         config: state
@@ -166,6 +171,7 @@ pub fn run() {
             shelf_copy_file,
             shelf_remove,
             shelf_clear,
+            trigger_ghost,
             get_initial_state,
         ])
         .setup(|app| {

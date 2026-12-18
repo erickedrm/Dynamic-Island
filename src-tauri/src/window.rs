@@ -15,7 +15,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 };
 use webview2_com::TrySuspendCompletedHandler;
 use windows::Win32::Foundation::{HWND, POINT};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MENU};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
@@ -33,10 +33,10 @@ pub struct Hitbox {
 impl Default for Hitbox {
     fn default() -> Self {
         Self {
-            left: 152.0,
-            top: 8.0,
-            right: 268.0,
-            bottom: 38.0,
+            left: 162.0,
+            top: 0.0,
+            right: 258.0,
+            bottom: 12.0,
         }
     }
 }
@@ -61,6 +61,7 @@ pub struct SharedState {
     pub privacy: Mutex<PrivacyState>,
     pub shelf: Mutex<Vec<ShelfItem>>,
     pub shelf_seq: Mutex<u64>,
+    pub ghost_until: Mutex<Option<Instant>>,
 }
 
 impl SharedState {
@@ -85,8 +86,27 @@ impl SharedState {
             privacy: Mutex::new(PrivacyState::default()),
             shelf: Mutex::new(Vec::new()),
             shelf_seq: Mutex::new(0),
+            ghost_until: Mutex::new(None),
         }
     }
+}
+
+/// Temporarily makes the island click-through and translucent for clicking behind it.
+pub fn trigger_temp_ghost(state: &SharedState, duration_ms: u64) {
+    let clamped = duration_ms.clamp(500, 10_000);
+    let mut guard = state.ghost_until.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = Some(Instant::now() + Duration::from_millis(clamped));
+}
+
+fn is_temp_ghost_active(state: &SharedState) -> bool {
+    let mut guard = state.ghost_until.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(until) = *guard {
+        if Instant::now() < until {
+            return true;
+        }
+        *guard = None;
+    }
+    false
 }
 
 /// Applies WS_EX_NOACTIVATE and WS_EX_TOOLWINDOW so clicking never steals keyboard focus.
@@ -254,6 +274,7 @@ pub fn spawn_cursor_tracker(app: AppHandle, state: Arc<SharedState>) {
         .spawn(move || {
             let mut cursor_ignoring = true;
             let mut was_inside = false;
+            let mut was_ghost = false;
             let mut was_drag_approaching = false;
             let mut was_lbutton_down = false;
             let mut last_outside_emit = Instant::now() - Duration::from_secs(1);
@@ -263,6 +284,10 @@ pub fn spawn_cursor_tracker(app: AppHandle, state: Arc<SharedState>) {
                     if was_inside {
                         was_inside = false;
                         let _ = app.emit("island://hover", false);
+                    }
+                    if was_ghost {
+                        was_ghost = false;
+                        let _ = app.emit("island://ghost", false);
                     }
                     cursor_ignoring = true;
                     let (lock, cvar) = &state.vis_notify;
@@ -292,7 +317,31 @@ pub fn spawn_cursor_tracker(app: AppHandle, state: Arc<SharedState>) {
                 let rx = (pt.x - pos.x) as f64 / scale;
                 let ry = (pt.y - pos.y) as f64 / scale;
 
+                let temp_ghost = is_temp_ghost_active(&state);
                 let near = (-60.0..=480.0).contains(&rx) && (-20.0..=300.0).contains(&ry);
+                let alt_held = near && unsafe { GetAsyncKeyState(VK_MENU.0 as i32) } < 0;
+                let is_ghost = temp_ghost || alt_held;
+
+                if is_ghost != was_ghost {
+                    was_ghost = is_ghost;
+                    let _ = app.emit("island://ghost", is_ghost);
+                }
+
+                if is_ghost {
+                    if !cursor_ignoring {
+                        let _ = win.set_ignore_cursor_events(true);
+                        cursor_ignoring = true;
+                    }
+                    if was_inside {
+                        was_inside = false;
+                        let _ = app.emit("island://hover", false);
+                    }
+                    was_drag_approaching = false;
+                    was_lbutton_down = false;
+                    std::thread::sleep(Duration::from_millis(if near { 30 } else { 150 }));
+                    continue;
+                }
+
                 if !near {
                     if !cursor_ignoring {
                         let _ = win.set_ignore_cursor_events(true);

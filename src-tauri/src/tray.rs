@@ -40,6 +40,14 @@ pub fn setup_tray_and_shortcut(app: &AppHandle, state: Arc<SharedState>) -> taur
         cfg.expand_mode == "click",
         None::<&str>,
     )?;
+    let peek_mode = CheckMenuItem::with_id(
+        app,
+        "peek_mode",
+        "Modo delgado (no tapa pestañas)",
+        true,
+        cfg.peek_mode,
+        None::<&str>,
+    )?;
     let game_mode = CheckMenuItem::with_id(
         app,
         "game_mode",
@@ -65,6 +73,7 @@ pub fn setup_tray_and_shortcut(app: &AppHandle, state: Arc<SharedState>) -> taur
             &PredefinedMenuItem::separator(app)?,
             &mode_hover,
             &mode_click,
+            &peek_mode,
             &PredefinedMenuItem::separator(app)?,
             &game_mode,
             &autostart,
@@ -78,6 +87,7 @@ pub fn setup_tray_and_shortcut(app: &AppHandle, state: Arc<SharedState>) -> taur
     let state_menu = Arc::clone(&state);
     let hover_ref = mode_hover.clone();
     let click_ref = mode_click.clone();
+    let peek_ref = peek_mode.clone();
     let game_ref = game_mode.clone();
     let auto_ref = autostart.clone();
 
@@ -106,6 +116,16 @@ pub fn setup_tray_and_shortcut(app: &AppHandle, state: Arc<SharedState>) -> taur
                 let next = {
                     let mut cfg = state_menu.config.lock().unwrap_or_else(|e| e.into_inner());
                     cfg.expand_mode = "click".to_string();
+                    let _ = save_config(&state_menu.config_path, &cfg);
+                    cfg.clone()
+                };
+                let _ = app.emit("config://update", &next);
+            }
+            "peek_mode" => {
+                let enabled = peek_ref.is_checked().unwrap_or(true);
+                let next = {
+                    let mut cfg = state_menu.config.lock().unwrap_or_else(|e| e.into_inner());
+                    cfg.peek_mode = enabled;
                     let _ = save_config(&state_menu.config_path, &cfg);
                     cfg.clone()
                 };

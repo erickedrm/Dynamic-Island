@@ -23,7 +23,19 @@
     expanded: { left: 16, top: 8, right: 404, bottom: 222 },
   };
 
+  const PEEK_HITBOX = {
+    'mode-idle': { left: 162, top: 0, right: 258, bottom: 12 },
+    'mode-status': { left: 147, top: 0, right: 273, bottom: 20 },
+    'mode-music': { left: 122, top: 0, right: 298, bottom: 20 },
+    'mode-timer': { left: 151, top: 0, right: 269, bottom: 20 },
+    'mode-dual': { left: 103, top: 0, right: 317, bottom: 20 },
+    alert: { left: 62, top: 6, right: 358, bottom: 52 },
+    expanded: { left: 16, top: 6, right: 404, bottom: 220 },
+  };
+
   let expandMode = 'hover'; // 'hover' | 'click'
+  let peekMode = true;
+  let isGhost = false;
   let uiState = 'compact'; // 'compact' | 'expanded' | 'alert'
   let activeTab = 'home'; // 'home' | 'shelf' | 'clipboard'
   let compactModeClass = 'mode-idle';
@@ -73,12 +85,13 @@
   }
 
   function sendTargetHitbox() {
+    const boxes = peekMode ? PEEK_HITBOX : TARGET_HITBOX;
     if (uiState === 'expanded') {
-      sendHitbox(TARGET_HITBOX.expanded);
+      sendHitbox(boxes.expanded);
     } else if (uiState === 'alert') {
-      sendHitbox(TARGET_HITBOX.alert);
+      sendHitbox(boxes.alert);
     } else {
-      sendHitbox(TARGET_HITBOX[compactModeClass] || TARGET_HITBOX['mode-idle']);
+      sendHitbox(boxes[compactModeClass] || boxes['mode-idle']);
     }
   }
 
@@ -244,7 +257,10 @@
       'mode-timer',
       'mode-dual'
     );
+    document.body.classList.toggle('peek-mode', peekMode);
     islandEl.classList.add(`state-${uiState}`, compactModeClass);
+    islandEl.classList.toggle('is-peek', peekMode);
+    islandEl.classList.toggle('is-ghost', isGhost);
     islandEl.classList.toggle('is-playing', musicMod.isPlaying());
     islandEl.classList.toggle('has-timer', timerMod.isCompactActive());
     islandEl.classList.toggle('is-awake', sysMod.isAwake());
@@ -262,6 +278,21 @@
   document.addEventListener('contextmenu', (e) => e.preventDefault());
   document.addEventListener('dragover', (e) => e.preventDefault());
   document.addEventListener('drop', (e) => e.preventDefault());
+
+  // Right-click on the capsule triggers 4s Ghost click-through mode
+  islandEl.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    clearHoverTimers();
+    if (alertTimer) {
+      clearTimeout(alertTimer);
+      alertTimer = null;
+    }
+    if (uiState !== 'compact') {
+      setUiState('compact');
+    }
+    invoke('trigger_ghost', { durationMs: 4000 }).catch(() => {});
+  });
 
   islandEl.addEventListener('click', () => {
     if (uiState !== 'expanded') {
@@ -357,6 +388,23 @@
       shelfMod.setDragActive(false);
     });
 
+    await listen('island://ghost', ({ payload: ghost }) => {
+      isGhost = Boolean(ghost);
+      if (isGhost) {
+        clearHoverTimers();
+        if (alertTimer) {
+          clearTimeout(alertTimer);
+          alertTimer = null;
+        }
+        if (uiState !== 'compact') {
+          uiState = 'compact';
+          invoke('set_expanded', { expanded: false }).catch(() => {});
+        }
+      }
+      updateClasses();
+      sendTargetHitbox();
+    });
+
     await listen('island://visibility', ({ payload: visible }) => {
       isHidden = !visible;
       sysMod.setVisible(visible);
@@ -386,6 +434,9 @@
         expandMode = payload.expandMode;
         clearHoverTimers();
       }
+      if (payload && typeof payload.peekMode === 'boolean') {
+        peekMode = payload.peekMode;
+      }
       if (payload && payload.timerPresets) {
         timerMod.setPresets(payload.timerPresets);
       }
@@ -396,6 +447,9 @@
       const init = await invoke('get_initial_state');
       if (init?.config) {
         expandMode = init.config.expandMode || 'hover';
+        if (typeof init.config.peekMode === 'boolean') {
+          peekMode = init.config.peekMode;
+        }
         timerMod.setPresets(init.config.timerPresets);
       }
       if (init?.media) musicMod.setMedia(init.media, { silent: true });

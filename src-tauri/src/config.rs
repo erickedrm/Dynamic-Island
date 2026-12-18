@@ -7,6 +7,8 @@ use std::path::Path;
 pub struct AppConfig {
     #[serde(default = "default_expand_mode")]
     pub expand_mode: String,
+    #[serde(default = "default_peek_mode")]
+    pub peek_mode: bool,
     #[serde(default = "default_autostart")]
     pub autostart: bool,
     #[serde(default = "default_shortcut")]
@@ -17,6 +19,10 @@ pub struct AppConfig {
 
 fn default_expand_mode() -> String {
     "hover".to_string()
+}
+
+fn default_peek_mode() -> bool {
+    true
 }
 
 fn default_autostart() -> bool {
@@ -35,6 +41,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             expand_mode: default_expand_mode(),
+            peek_mode: default_peek_mode(),
             autostart: default_autostart(),
             shortcut: default_shortcut(),
             timer_presets: default_timer_presets(),
@@ -114,6 +121,7 @@ mod tests {
     fn defaults_match_plan() {
         let cfg = AppConfig::default();
         assert_eq!(cfg.expand_mode, "hover");
+        assert!(cfg.peek_mode);
         assert!(cfg.autostart);
         assert_eq!(cfg.shortcut, "Ctrl+Alt+I");
         assert_eq!(cfg.timer_presets, vec![5, 15, 25]);
@@ -124,6 +132,7 @@ mod tests {
         let path = temp_config_path("roundtrip");
         let cfg = AppConfig {
             expand_mode: "click".to_string(),
+            peek_mode: false,
             autostart: false,
             shortcut: "Ctrl+Alt+D".to_string(),
             timer_presets: vec![10, 20, 30],

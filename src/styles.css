@@ -39,6 +39,10 @@ body {
   pointer-events: none;
 }
 
+body.peek-mode .stage {
+  padding-top: 0;
+}
+
 /* Liquid Glass base capsule */
 .island {
   position: relative;
@@ -60,8 +64,15 @@ body {
     width 380ms var(--ease-spring),
     height 380ms var(--ease-spring),
     border-radius 380ms var(--ease-spring),
+    transform 380ms var(--ease-spring),
+    opacity 150ms ease,
     box-shadow 360ms ease,
     border-color 260ms ease;
+}
+
+.island.is-ghost {
+  opacity: 0.16;
+  pointer-events: none;
 }
 
 /* Specular top glass sheen */
@@ -159,6 +170,114 @@ body {
   cursor: pointer;
 }
 
+/* Slim Peek Mode: docked flush at y=0 above browser tabs */
+.island.is-peek.state-compact {
+  border-top: none;
+  border-radius: 0 0 10px 10px;
+  box-shadow:
+    0 4px 14px rgba(0, 0, 0, 0.38),
+    inset 0 -1px 0.5px rgba(255, 255, 255, 0.24);
+}
+
+.island.is-peek.state-compact.mode-idle {
+  width: 96px;
+  height: 8px;
+  border-radius: 0 0 7px 7px;
+}
+
+.island.is-peek.state-compact.mode-idle .idle-dot {
+  display: none;
+}
+
+.island.is-peek.state-compact.mode-status {
+  width: 126px;
+  height: 18px;
+}
+
+.island.is-peek.state-compact.mode-music {
+  width: 176px;
+  height: 18px;
+}
+
+.island.is-peek.state-compact.mode-timer {
+  width: 118px;
+  height: 18px;
+}
+
+.island.is-peek.state-compact.mode-dual {
+  width: 214px;
+  height: 18px;
+}
+
+.island.is-peek.state-compact .compact-row {
+  padding: 0 8px;
+  gap: 6px;
+}
+
+.island.is-peek.state-compact .compact-group {
+  gap: 5px;
+}
+
+.island.is-peek.state-compact .mini-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+
+.island.is-peek.state-compact .mini-title {
+  font-size: 9.5px;
+  max-width: 96px;
+}
+
+.island.is-peek.state-compact.mode-dual .mini-title {
+  max-width: 52px;
+}
+
+.island.is-peek.state-compact .eq {
+  height: 9px;
+  gap: 1.5px;
+}
+
+.island.is-peek.state-compact .eq-bar {
+  width: 2px;
+  height: 9px;
+}
+
+.island.is-peek.state-compact .timer-compact {
+  gap: 4px;
+}
+
+.island.is-peek.state-compact .timer-ring {
+  width: 12px;
+  height: 12px;
+}
+
+.island.is-peek.state-compact .timer-digits {
+  font-size: 10px;
+}
+
+.island.is-peek.state-compact .status-cluster {
+  gap: 6px;
+}
+
+.island.is-peek.state-compact .status-dot {
+  width: 6px;
+  height: 6px;
+}
+
+.island.is-peek.state-compact .compact-badge {
+  font-size: 9.5px;
+}
+
+.island.is-peek.state-compact .compact-divider {
+  height: 9px;
+}
+
+.island.is-peek.state-alert,
+.island.is-peek.state-expanded {
+  transform: translateY(6px);
+}
+
 /* Alert state */
 .island.state-alert {
   width: 296px;
@@ -185,6 +304,8 @@ body {
     width 500ms var(--ease-expand),
     height 500ms var(--ease-expand),
     border-radius 500ms var(--ease-expand),
+    transform 500ms var(--ease-expand),
+    opacity 150ms ease,
     box-shadow 420ms ease,
     border-color 260ms ease;
 }
