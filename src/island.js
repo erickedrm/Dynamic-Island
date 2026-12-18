@@ -24,11 +24,11 @@
   };
 
   const PEEK_HITBOX = {
-    'mode-idle': { left: 162, top: 0, right: 258, bottom: 12 },
-    'mode-status': { left: 147, top: 0, right: 273, bottom: 20 },
-    'mode-music': { left: 122, top: 0, right: 298, bottom: 20 },
-    'mode-timer': { left: 151, top: 0, right: 269, bottom: 20 },
-    'mode-dual': { left: 103, top: 0, right: 317, bottom: 20 },
+    'mode-idle': { left: 164, top: 0, right: 256, bottom: 12 },
+    'mode-status': { left: 144, top: 0, right: 276, bottom: 20 },
+    'mode-music': { left: 117, top: 0, right: 303, bottom: 20 },
+    'mode-timer': { left: 148, top: 0, right: 272, bottom: 20 },
+    'mode-dual': { left: 97, top: 0, right: 323, bottom: 20 },
     alert: { left: 62, top: 6, right: 358, bottom: 52 },
     expanded: { left: 16, top: 6, right: 404, bottom: 220 },
   };
@@ -154,7 +154,7 @@
       compactSlot.innerHTML = `<div class="compact-row is-centered"><div class="status-cluster">${sysMod.renderCompactIndicators(shelfCount)}</div></div>`;
     } else {
       compactModeClass = 'mode-idle';
-      compactSlot.innerHTML = `<span class="idle-dot" aria-hidden="true"></span>`;
+      compactSlot.innerHTML = `<span class="idle-dot" aria-hidden="true"></span><span class="peek-bar" aria-hidden="true"></span>`;
     }
   }
 
