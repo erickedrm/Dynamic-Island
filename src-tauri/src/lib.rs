@@ -12,8 +12,8 @@ use std::sync::Arc;
 use tauri::{Manager, State, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use window::{
-    apply_noactivate_styles, position_top_center, set_low_memory_mode, spawn_cursor_tracker,
-    Hitbox, SharedState,
+    apply_noactivate_styles, configure_webview_low_overhead, position_top_center,
+    spawn_cursor_tracker, Hitbox, SharedState,
 };
 
 #[derive(Serialize)]
@@ -108,7 +108,7 @@ pub fn run() {
             apply_noactivate_styles(&win);
             position_top_center(&win);
             let _ = win.set_ignore_cursor_events(true);
-            set_low_memory_mode(&win);
+            configure_webview_low_overhead(&win);
 
             let own_hwnd = win.hwnd().map(|h| h.0 as isize).unwrap_or(0);
 

@@ -111,13 +111,21 @@ pub fn position_top_center(win: &WebviewWindow) {
     }
 }
 
-/// Asks WebView2 to release idle memory when supported by the installed runtime.
-pub fn set_low_memory_mode(win: &WebviewWindow) {
+/// Configures WebView2 for low idle memory and disables unused browser features.
+pub fn configure_webview_low_overhead(win: &WebviewWindow) {
     let _ = win.with_webview(|wv| unsafe {
         if let Ok(core) = wv.controller().CoreWebView2() {
             if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
                 let _ =
                     core19.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+            }
+            if let Ok(settings) = core.Settings() {
+                #[cfg(not(debug_assertions))]
+                let _ = settings.SetAreDevToolsEnabled(false);
+                let _ = settings.SetAreDefaultContextMenusEnabled(false);
+                let _ = settings.SetIsStatusBarEnabled(false);
+                let _ = settings.SetIsBuiltInErrorPageEnabled(false);
+                let _ = settings.SetIsZoomControlEnabled(false);
             }
         }
     });
@@ -252,12 +260,12 @@ pub fn spawn_cursor_tracker(app: AppHandle, state: Arc<SharedState>) {
 
                 let mut pt = POINT::default();
                 if unsafe { GetCursorPos(&mut pt) }.is_err() {
-                    std::thread::sleep(Duration::from_millis(250));
+                    std::thread::sleep(Duration::from_millis(300));
                     continue;
                 }
 
                 let Ok(pos) = win.outer_position() else {
-                    std::thread::sleep(Duration::from_millis(250));
+                    std::thread::sleep(Duration::from_millis(300));
                     continue;
                 };
                 let scale = win.scale_factor().unwrap_or(1.0);
@@ -287,7 +295,7 @@ pub fn spawn_cursor_tracker(app: AppHandle, state: Arc<SharedState>) {
                     } else {
                         was_lbutton_down = false;
                     }
-                    std::thread::sleep(Duration::from_millis(250));
+                    std::thread::sleep(Duration::from_millis(300));
                     continue;
                 }
 

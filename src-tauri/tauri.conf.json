@@ -24,7 +24,8 @@
         "skipTaskbar": true,
         "resizable": false,
         "focus": false,
-        "visible": false
+        "visible": false,
+        "additionalBrowserArgs": "--disable-gpu --disable-gpu-shader-disk-cache --disable-background-networking --disable-sync --disable-extensions --disable-default-apps --disable-component-update --disable-domain-reliability --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider --renderer-process-limit=1"
       }
     ],
     "security": {
