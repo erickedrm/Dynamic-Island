@@ -62,12 +62,15 @@ pub struct SharedState {
     pub privacy: Mutex<PrivacyState>,
     pub shelf: Mutex<Vec<ShelfItem>>,
     pub shelf_seq: Mutex<u64>,
+    pub captures_dir: PathBuf,
+    pub dragging_out: AtomicBool,
+    pub dragging_in: AtomicBool,
     pub ghost_until: Mutex<Option<Instant>>,
     pub latest_update: Mutex<Option<UpdateInfo>>,
 }
 
 impl SharedState {
-    pub fn new(config: AppConfig, config_path: PathBuf) -> Self {
+    pub fn new(config: AppConfig, config_path: PathBuf, captures_dir: PathBuf) -> Self {
         Self {
             config: Mutex::new(config),
             config_path,
@@ -88,6 +91,9 @@ impl SharedState {
             privacy: Mutex::new(PrivacyState::default()),
             shelf: Mutex::new(Vec::new()),
             shelf_seq: Mutex::new(0),
+            captures_dir,
+            dragging_out: AtomicBool::new(false),
+            dragging_in: AtomicBool::new(false),
             ghost_until: Mutex::new(None),
             latest_update: Mutex::new(None),
         }
@@ -278,8 +284,8 @@ pub fn spawn_cursor_tracker(app: AppHandle, state: Arc<SharedState>) {
             let mut cursor_ignoring = true;
             let mut was_inside = false;
             let mut was_ghost = false;
-            let mut was_drag_approaching = false;
-            let mut was_lbutton_down = false;
+            let mut drag_origin_outside = false;
+            let mut prev_lbutton_down = false;
             let mut last_outside_emit = Instant::now() - Duration::from_secs(1);
 
             loop {
@@ -298,6 +304,14 @@ pub fn spawn_cursor_tracker(app: AppHandle, state: Arc<SharedState>) {
                     while *hidden_guard {
                         hidden_guard = cvar.wait(hidden_guard).unwrap_or_else(|e| e.into_inner());
                     }
+                    continue;
+                }
+
+                if state.dragging_out.load(Ordering::SeqCst) {
+                    cursor_ignoring = true;
+                    prev_lbutton_down = true;
+                    drag_origin_outside = false;
+                    std::thread::sleep(Duration::from_millis(30));
                     continue;
                 }
 
@@ -339,8 +353,8 @@ pub fn spawn_cursor_tracker(app: AppHandle, state: Arc<SharedState>) {
                         was_inside = false;
                         let _ = app.emit("island://hover", false);
                     }
-                    was_drag_approaching = false;
-                    was_lbutton_down = false;
+                    drag_origin_outside = false;
+                    prev_lbutton_down = false;
                     std::thread::sleep(Duration::from_millis(if near { 30 } else { 150 }));
                     continue;
                 }
@@ -354,19 +368,21 @@ pub fn spawn_cursor_tracker(app: AppHandle, state: Arc<SharedState>) {
                         was_inside = false;
                         let _ = app.emit("island://hover", false);
                     }
-                    was_drag_approaching = false;
-                    if state.expanded.load(Ordering::Relaxed) {
-                        let down = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0;
-                        if down
-                            && !was_lbutton_down
-                            && last_outside_emit.elapsed() > Duration::from_millis(180)
-                        {
-                            last_outside_emit = Instant::now();
-                            let _ = app.emit("island://outside-click", ());
-                        }
-                        was_lbutton_down = down;
-                    } else {
-                        was_lbutton_down = false;
+                    let down = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0;
+                    let fresh_click = down && !prev_lbutton_down;
+                    if fresh_click {
+                        drag_origin_outside = true;
+                    } else if !down {
+                        drag_origin_outside = false;
+                    }
+                    prev_lbutton_down = down;
+                    if state.expanded.load(Ordering::Relaxed)
+                        && fresh_click
+                        && !state.dragging_in.load(Ordering::Relaxed)
+                        && last_outside_emit.elapsed() > Duration::from_millis(180)
+                    {
+                        last_outside_emit = Instant::now();
+                        let _ = app.emit("island://outside-click", ());
                     }
                     std::thread::sleep(Duration::from_millis(300));
                     continue;
@@ -380,39 +396,44 @@ pub fn spawn_cursor_tracker(app: AppHandle, state: Arc<SharedState>) {
                     && ry >= (hb.top - pad)
                     && ry <= (hb.bottom + pad);
 
+                let in_drag_zone = rx >= (hb.left - 64.0)
+                    && rx <= (hb.right + 64.0)
+                    && ry >= 0.0
+                    && ry <= (hb.bottom + 46.0);
                 let lbutton_down = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0;
-                let drag_approaching = !is_expanded
-                    && lbutton_down
-                    && (40.0..=380.0).contains(&rx)
-                    && (0.0..=110.0).contains(&ry);
-
-                if drag_approaching && !was_drag_approaching {
-                    let _ = app.emit("island://drag-approach", ());
+                let fresh_click = lbutton_down && !prev_lbutton_down;
+                if fresh_click {
+                    drag_origin_outside = !inside && !in_drag_zone;
+                } else if !lbutton_down {
+                    drag_origin_outside = false;
                 }
-                was_drag_approaching = drag_approaching;
+                prev_lbutton_down = lbutton_down;
+
+                let dragging_in = state.dragging_in.load(Ordering::Relaxed);
+                // Only disable click-through near the capsule for drags that started outside
+                // so real OS/browser drags enter smoothly without opening on plain clicks.
+                let drag_approaching =
+                    !is_expanded && lbutton_down && drag_origin_outside && in_drag_zone;
 
                 if inside != was_inside {
                     was_inside = inside;
                     let _ = app.emit("island://hover", inside);
                 }
 
-                let want_ignore = !(inside || drag_approaching);
+                let want_ignore = !(inside || drag_approaching || (dragging_in && lbutton_down));
                 if want_ignore != cursor_ignoring {
                     let _ = win.set_ignore_cursor_events(want_ignore);
                     cursor_ignoring = want_ignore;
                 }
 
-                if !inside && is_expanded {
-                    if lbutton_down
-                        && !was_lbutton_down
-                        && last_outside_emit.elapsed() > Duration::from_millis(180)
-                    {
-                        last_outside_emit = Instant::now();
-                        let _ = app.emit("island://outside-click", ());
-                    }
-                    was_lbutton_down = lbutton_down;
-                } else {
-                    was_lbutton_down = false;
+                if !inside
+                    && is_expanded
+                    && fresh_click
+                    && !dragging_in
+                    && last_outside_emit.elapsed() > Duration::from_millis(180)
+                {
+                    last_outside_emit = Instant::now();
+                    let _ = app.emit("island://outside-click", ());
                 }
 
                 std::thread::sleep(Duration::from_millis(30));

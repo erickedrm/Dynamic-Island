@@ -67,7 +67,7 @@
       parts.push(`<span class="compact-badge badge-awake" title="Modo Café activo">☕</span>`);
     }
     if (shelfCount > 0) {
-      parts.push(`<span class="compact-badge badge-shelf" title="Archivos en estante">📎${shelfCount}</span>`);
+      parts.push(`<span class="compact-badge badge-shelf" title="Imágenes guardadas">🖼️${shelfCount}</span>`);
     }
     return parts.join('');
   }

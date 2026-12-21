@@ -17,7 +17,7 @@ use serde::Serialize;
 use shelf::ShelfItem;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use tauri::{AppHandle, DragDropEvent, Emitter, Manager, State, WindowEvent};
+use tauri::{AppHandle, Manager, State, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use window::{
     apply_noactivate_styles, configure_webview_low_overhead, position_top_center,
@@ -88,6 +88,11 @@ fn clear_clip_history(app: AppHandle, state: State<'_, Arc<SharedState>>) {
 }
 
 #[tauri::command]
+fn set_drag_in(state: State<'_, Arc<SharedState>>, active: bool) {
+    state.dragging_in.store(active, Ordering::Relaxed);
+}
+
+#[tauri::command]
 fn shelf_start_drag(
     app: AppHandle,
     state: State<'_, Arc<SharedState>>,
@@ -97,12 +102,49 @@ fn shelf_start_drag(
 }
 
 #[tauri::command]
-fn shelf_copy_file(
+fn shelf_copy_image(
     app: AppHandle,
     state: State<'_, Arc<SharedState>>,
     id: u64,
 ) -> Result<(), String> {
     shelf::copy_item_to_clipboard(&app, &state, id)
+}
+
+#[tauri::command]
+async fn shelf_add_image_bytes(
+    app: AppHandle,
+    state: State<'_, Arc<SharedState>>,
+    data_base64: String,
+    name: Option<String>,
+    source: Option<String>,
+) -> Result<(), String> {
+    let state_arc = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        shelf::add_image_bytes(
+            &app,
+            &state_arc,
+            &data_base64,
+            name.as_deref(),
+            source.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn shelf_add_image_url(
+    app: AppHandle,
+    state: State<'_, Arc<SharedState>>,
+    url: String,
+    name: Option<String>,
+) -> Result<shelf::AddUrlResult, String> {
+    let state_arc = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        shelf::add_image_url(&app, &state_arc, &url, name.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -172,8 +214,11 @@ pub fn run() {
             toggle_mic_mute,
             copy_clip_item,
             clear_clip_history,
+            set_drag_in,
             shelf_start_drag,
-            shelf_copy_file,
+            shelf_copy_image,
+            shelf_add_image_bytes,
+            shelf_add_image_url,
             shelf_remove,
             shelf_clear,
             trigger_ghost,
@@ -191,7 +236,14 @@ pub fn run() {
                 let _ = app.autolaunch().enable();
             }
 
-            let state = Arc::new(SharedState::new(cfg, config_path));
+            let captures_dir = app
+                .path()
+                .app_cache_dir()
+                .unwrap_or_else(|_| std::env::temp_dir().join("dynamic-island"))
+                .join("captures");
+            shelf::cleanup_cache_dir(&captures_dir);
+
+            let state = Arc::new(SharedState::new(cfg, config_path, captures_dir));
             app.manage(Arc::clone(&state));
 
             let win = app
@@ -222,28 +274,12 @@ pub fn run() {
                 update_item,
             );
 
-            // Keep window re-centered on DPI changes and handle native OS file drag-drop.
+            // Keep window re-centered on DPI changes.
             let win_clone = win.clone();
-            let app_handle = app.handle().clone();
-            let drop_state = Arc::clone(&state);
-            win.on_window_event(move |event| match event {
-                WindowEvent::ScaleFactorChanged { .. } => {
+            win.on_window_event(move |event| {
+                if let WindowEvent::ScaleFactorChanged { .. } = event {
                     position_top_center(&win_clone);
                 }
-                WindowEvent::DragDrop(drop_ev) => match drop_ev {
-                    DragDropEvent::Enter { .. } => {
-                        let _ = app_handle.emit("island://drag-enter", ());
-                    }
-                    DragDropEvent::Leave => {
-                        let _ = app_handle.emit("island://drag-leave", ());
-                    }
-                    DragDropEvent::Drop { paths, .. } => {
-                        shelf::add_paths(&app_handle, &drop_state, paths.clone());
-                        let _ = app_handle.emit("island://drag-leave", ());
-                    }
-                    _ => {}
-                },
-                _ => {}
             });
 
             // Show without activating so current app keeps keyboard focus.

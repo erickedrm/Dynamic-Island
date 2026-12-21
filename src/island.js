@@ -36,6 +36,7 @@
   let expandMode = 'hover'; // 'hover' | 'click'
   let peekMode = true;
   let isGhost = false;
+  let isDraggingOut = false;
   let uiState = 'compact'; // 'compact' | 'expanded' | 'alert'
   let activeTab = 'home'; // 'home' | 'shelf' | 'clipboard'
   let compactModeClass = 'mode-idle';
@@ -45,6 +46,8 @@
   let alertTimer = null;
   let activeAlert = null;
   let lastHitbox = null;
+  let dragDepth = 0;
+  let dragSafetyTimer = null;
 
   function clearHoverTimers() {
     if (hoverOpenTimer) {
@@ -200,7 +203,7 @@
           <div class="tab-strip" role="tablist">
             <button class="tab-btn ${activeTab === 'home' ? 'is-active' : ''}" data-tab="home">Inicio</button>
             <button class="tab-btn ${activeTab === 'shelf' ? 'is-active' : ''}" data-tab="shelf">
-              Archivos${shelfCount > 0 ? ` <span class="tab-badge">${shelfCount}</span>` : ''}
+              Imágenes${shelfCount > 0 ? ` <span class="tab-badge">${shelfCount}</span>` : ''}
             </button>
             <button class="tab-btn ${activeTab === 'clipboard' ? 'is-active' : ''}" data-tab="clipboard">
               Notas${clipCount > 0 ? ` <span class="tab-badge">${clipCount}</span>` : ''}
@@ -261,6 +264,7 @@
     islandEl.classList.add(`state-${uiState}`, compactModeClass);
     islandEl.classList.toggle('is-peek', peekMode);
     islandEl.classList.toggle('is-ghost', isGhost);
+    islandEl.classList.toggle('is-dragging-out', isDraggingOut);
     islandEl.classList.toggle('is-playing', musicMod.isPlaying());
     islandEl.classList.toggle('has-timer', timerMod.isCompactActive());
     islandEl.classList.toggle('is-awake', sysMod.isAwake());
@@ -274,10 +278,89 @@
     sendTargetHitbox();
   }
 
-  // Block browser context menu and raw webview navigation on drop (native Tauri DragDrop handles files)
+  function isPotentialImageDrag(dt) {
+    if (!dt) return false;
+    const types = Array.from(dt.types || []);
+    if (types.includes('text/uri-list') || types.includes('text/html')) {
+      return true;
+    }
+    const items = Array.from(dt.items || []);
+    if (items.length > 0) {
+      return items.some((it) => it.kind === 'file' && (!it.type || it.type.startsWith('image/')));
+    }
+    return types.includes('Files');
+  }
+
+  function endDragIn() {
+    dragDepth = 0;
+    if (dragSafetyTimer) {
+      clearTimeout(dragSafetyTimer);
+      dragSafetyTimer = null;
+    }
+    if (shelfMod.isDragActive()) {
+      shelfMod.setDragActive(false);
+    }
+    invoke('set_drag_in', { active: false }).catch(() => {});
+  }
+
+  function refreshDragSafetyTimer() {
+    if (dragSafetyTimer) clearTimeout(dragSafetyTimer);
+    dragSafetyTimer = setTimeout(() => {
+      endDragIn();
+    }, 450);
+  }
+
+  // Block browser context menu and handle HTML5 image drag-and-drop (clipboard + web + image files)
   document.addEventListener('contextmenu', (e) => e.preventDefault());
-  document.addEventListener('dragover', (e) => e.preventDefault());
-  document.addEventListener('drop', (e) => e.preventDefault());
+
+  document.addEventListener('dragenter', (e) => {
+    if (isHidden || !isPotentialImageDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    dragDepth += 1;
+    clearHoverTimers();
+    if (alertTimer) {
+      clearTimeout(alertTimer);
+      alertTimer = null;
+    }
+    if (!shelfMod.isDragActive()) {
+      activeTab = 'shelf';
+      shelfMod.setDragActive(true);
+      invoke('set_drag_in', { active: true }).catch(() => {});
+      renderExpanded();
+      setUiState('expanded');
+    }
+    refreshDragSafetyTimer();
+  });
+
+  document.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = isPotentialImageDrag(e.dataTransfer) ? 'copy' : 'none';
+    }
+    if (shelfMod.isDragActive()) {
+      refreshDragSafetyTimer();
+    }
+  });
+
+  document.addEventListener('dragleave', () => {
+    if (!shelfMod.isDragActive()) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) {
+      endDragIn();
+    }
+  });
+
+  document.addEventListener('drop', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const dt = e.dataTransfer;
+    endDragIn();
+    if (isHidden || !dt) return;
+    activeTab = 'shelf';
+    renderExpanded();
+    setUiState('expanded');
+    shelfMod.handleDrop(dt, invoke);
+  });
 
   // Right-click on the capsule triggers 4s Ghost click-through mode
   islandEl.addEventListener('contextmenu', (e) => {
@@ -350,10 +433,12 @@
           clearTimeout(hoverOpenTimer);
           hoverOpenTimer = null;
         }
-        if (uiState === 'expanded' && !hoverCloseTimer) {
+        if (uiState === 'expanded' && !hoverCloseTimer && !shelfMod.isDragActive() && !isDraggingOut) {
           hoverCloseTimer = setTimeout(() => {
             hoverCloseTimer = null;
-            setUiState('compact');
+            if (!shelfMod.isDragActive() && !isDraggingOut) {
+              setUiState('compact');
+            }
           }, 360);
         }
       }
@@ -366,31 +451,25 @@
       }
     });
 
-    await listen('island://drag-approach', () => {
-      if (isHidden) return;
-      clearHoverTimers();
-      activeTab = 'shelf';
-      shelfMod.setDragActive(true);
-      renderExpanded();
-      setUiState('expanded');
+    await listen('island://drag-out', ({ payload: active }) => {
+      isDraggingOut = Boolean(active);
+      updateClasses();
     });
 
-    await listen('island://drag-enter', () => {
-      if (isHidden) return;
-      clearHoverTimers();
-      activeTab = 'shelf';
-      shelfMod.setDragActive(true);
-      renderExpanded();
-      setUiState('expanded');
-    });
-
-    await listen('island://drag-leave', () => {
-      shelfMod.setDragActive(false);
+    await listen('shelf://captured', ({ payload }) => {
+      if (isHidden || uiState === 'expanded' || !payload?.thumb) return;
+      showAlert({
+        thumb: payload.thumb,
+        title: payload.title || 'Recorte guardado',
+        subtitle: payload.subtitle || 'Listo para arrastrar',
+        duration: 1900,
+      });
     });
 
     await listen('island://ghost', ({ payload: ghost }) => {
       isGhost = Boolean(ghost);
       if (isGhost) {
+        endDragIn();
         clearHoverTimers();
         if (alertTimer) {
           clearTimeout(alertTimer);
@@ -409,6 +488,7 @@
       isHidden = !visible;
       sysMod.setVisible(visible);
       if (!visible) {
+        endDragIn();
         clearHoverTimers();
         if (alertTimer) {
           clearTimeout(alertTimer);
