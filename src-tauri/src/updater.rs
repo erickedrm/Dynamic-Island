@@ -1,219 +1,170 @@
 use crate::window::SharedState;
-use serde::{Deserialize, Serialize};
-use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::menu::MenuItem;
-use tauri::{AppHandle, Emitter, Runtime};
-use windows::core::{w, HSTRING};
-use windows::Win32::Networking::WinHttp::{
-    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
-    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, INTERNET_DEFAULT_HTTPS_PORT,
-    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE,
-};
-use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use tauri::{AppHandle, Emitter};
+use tauri_plugin_updater::UpdaterExt;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const FALLBACK_RELEASES_URL: &str =
-    "https://github.com/erickedrm/Dynamic-Island/releases/latest";
-const TRUSTED_RELEASE_PREFIX: &str = "https://github.com/erickedrm/Dynamic-Island/releases/";
-const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateInfo {
-    pub version: String,
-    pub url: String,
-}
+const STARTUP_DELAY: Duration = Duration::from_secs(20);
+const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+const DEFER_POLL_INTERVAL: Duration = Duration::from_secs(60);
 
-#[derive(Deserialize)]
-struct GitHubRelease {
-    tag_name: String,
-    html_url: String,
-}
+const MENU_LABEL_IDLE: &str = "Buscar actualizaciones";
+const MENU_LABEL_CHECKING: &str = "Buscando actualizaciones…";
 
-fn parse_semver(raw: &str) -> Option<(u32, u32, u32)> {
-    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
-    let core = trimmed.split('-').next()?;
-    let mut parts = core.split('.');
-    let major = parts.next()?.parse::<u32>().ok()?;
-    let minor = parts.next().unwrap_or("0").parse::<u32>().ok()?;
-    let patch = parts.next().unwrap_or("0").parse::<u32>().ok()?;
-    Some((major, minor, patch))
-}
+static UPDATE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 
-/// Returns true only when `latest_tag` is strictly newer than `current`.
-pub fn is_newer_version(current: &str, latest_tag: &str) -> bool {
-    match (parse_semver(current), parse_semver(latest_tag)) {
-        (Some(cur), Some(lat)) => lat > cur,
-        _ => false,
+struct UpdateLockGuard;
+
+impl UpdateLockGuard {
+    fn try_acquire() -> Option<Self> {
+        UPDATE_IN_PROGRESS
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| Self)
     }
 }
 
-/// Accepts only HTTPS URLs pointing directly to this repository's GitHub Releases.
-pub fn is_trusted_release_url(url: &str) -> bool {
-    url.starts_with(TRUSTED_RELEASE_PREFIX)
-}
-
-struct WinHttpGuard(*mut c_void);
-
-impl Drop for WinHttpGuard {
+impl Drop for UpdateLockGuard {
     fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                let _ = WinHttpCloseHandle(self.0);
-            }
-        }
+        UPDATE_IN_PROGRESS.store(false, Ordering::SeqCst);
     }
 }
 
-fn fetch_latest_release() -> Option<UpdateInfo> {
-    unsafe {
-        let session = WinHttpOpen(
-            w!("Dynamic-Island-Windows"),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            None,
-            None,
-            0,
-        );
-        if session.is_null() {
-            return None;
-        }
-        let _s_guard = WinHttpGuard(session);
-
-        let connect = WinHttpConnect(
-            session,
-            w!("api.github.com"),
-            INTERNET_DEFAULT_HTTPS_PORT,
-            0,
-        );
-        if connect.is_null() {
-            return None;
-        }
-        let _c_guard = WinHttpGuard(connect);
-
-        let request = WinHttpOpenRequest(
-            connect,
-            w!("GET"),
-            w!("/repos/erickedrm/Dynamic-Island/releases/latest"),
-            None,
-            None,
-            std::ptr::null(),
-            WINHTTP_FLAG_SECURE,
-        );
-        if request.is_null() {
-            return None;
-        }
-        let _r_guard = WinHttpGuard(request);
-
-        let headers = "Accept: application/vnd.github+json\r\n";
-        let wide_headers: Vec<u16> = headers.encode_utf16().collect();
-        if WinHttpSendRequest(request, Some(&wide_headers), None, 0, 0, 0).is_err() {
-            return None;
-        }
-        if WinHttpReceiveResponse(request, std::ptr::null_mut()).is_err() {
-            return None;
-        }
-
-        let mut body = Vec::with_capacity(4096);
-        loop {
-            let mut avail = 0u32;
-            if WinHttpQueryDataAvailable(request, &mut avail).is_err() || avail == 0 {
-                break;
-            }
-            let to_read = (avail as usize).min(MAX_RESPONSE_BYTES.saturating_sub(body.len()));
-            if to_read == 0 {
-                break;
-            }
-            let mut chunk = vec![0u8; to_read];
-            let mut read = 0u32;
-            if WinHttpReadData(
-                request,
-                chunk.as_mut_ptr() as *mut c_void,
-                to_read as u32,
-                &mut read,
-            )
-            .is_err()
-                || read == 0
-            {
-                break;
-            }
-            body.extend_from_slice(&chunk[..read as usize]);
-        }
-
-        let parsed: GitHubRelease = serde_json::from_slice(&body).ok()?;
-        let url = if is_trusted_release_url(&parsed.html_url) {
-            parsed.html_url
-        } else {
-            FALLBACK_RELEASES_URL.to_string()
-        };
-
-        Some(UpdateInfo {
-            version: parsed.tag_name,
-            url,
-        })
-    }
+/// Returns true when an automatic update should wait so games/fullscreen video aren't interrupted.
+pub fn should_defer_auto_update(fullscreen_hidden: bool, game_mode: bool) -> bool {
+    fullscreen_hidden || game_mode
 }
 
-pub fn open_release_page(url: &str) {
-    let safe_url = if is_trusted_release_url(url) {
-        url
+/// Normalizes a version string into a consistent `vX.Y.Z` label for notifications and menu text.
+pub fn format_version_label(raw: &str) -> String {
+    let core = raw.trim().trim_start_matches(['v', 'V']);
+    if core.is_empty() {
+        "nueva versión".to_string()
     } else {
-        FALLBACK_RELEASES_URL
-    };
-    let hurl = HSTRING::from(safe_url);
-    unsafe {
-        ShellExecuteW(None, w!("open"), &hurl, None, None, SW_SHOWNORMAL);
+        format!("v{core}")
     }
 }
 
-pub fn check_for_updates<R: Runtime>(
+fn restore_menu_label(menu_item: &Option<MenuItem<tauri::Wry>>) {
+    if let Some(item) = menu_item {
+        let _ = item.set_text(MENU_LABEL_IDLE);
+    }
+}
+
+async fn run_update_cycle(
     app: AppHandle,
     state: Arc<SharedState>,
-    menu_item: Option<MenuItem<R>>,
-    notify_if_up_to_date: bool,
+    menu_item: Option<MenuItem<tauri::Wry>>,
+    manual: bool,
 ) {
-    std::thread::Builder::new()
-        .name("update-checker".to_string())
-        .spawn(move || {
-            let Some(info) = fetch_latest_release() else {
-                if notify_if_up_to_date {
-                    let _ = app.emit("update://uptodate", CURRENT_VERSION);
-                }
-                return;
-            };
+    let Some(_guard) = UpdateLockGuard::try_acquire() else {
+        return;
+    };
 
-            if is_newer_version(CURRENT_VERSION, &info.version) {
-                {
-                    let mut guard = state
-                        .latest_update
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner());
-                    *guard = Some(info.clone());
+    if manual {
+        if let Some(item) = &menu_item {
+            let _ = item.set_text(MENU_LABEL_CHECKING);
+        }
+    }
+
+    let updater = match app.updater() {
+        Ok(u) => u,
+        Err(_) => {
+            restore_menu_label(&menu_item);
+            if manual {
+                let _ = app.emit("update://error", "No se pudo comprobar actualizaciones");
+            }
+            return;
+        }
+    };
+
+    match updater.check().await {
+        Ok(Some(update)) => {
+            if !manual
+                && should_defer_auto_update(
+                    state.fullscreen_hidden.load(Ordering::Relaxed),
+                    state.game_mode.load(Ordering::Relaxed),
+                )
+            {
+                restore_menu_label(&menu_item);
+                return;
+            }
+
+            let ver_label = format_version_label(&update.version);
+            if let Some(item) = &menu_item {
+                let _ = item.set_text(format!("Actualizando a {ver_label}…"));
+            }
+            let _ = app.emit("update://installing", &ver_label);
+
+            match update.download_and_install(|_, _| {}, || {}).await {
+                Ok(()) => {
+                    // On Windows NSIS usually exits and relaunches the app automatically;
+                    // restart() serves as a fallback if execution continues.
+                    app.restart();
                 }
-                if let Some(item) = menu_item {
-                    let _ = item.set_text(format!("Descargar actualización ({})", info.version));
+                Err(_) => {
+                    restore_menu_label(&menu_item);
+                    if manual {
+                        let _ = app.emit("update://error", "No se pudo instalar la actualización");
+                    }
                 }
-                let _ = app.emit("update://available", &info);
-            } else if notify_if_up_to_date {
+            }
+        }
+        Ok(None) => {
+            restore_menu_label(&menu_item);
+            if manual {
                 let _ = app.emit("update://uptodate", CURRENT_VERSION);
             }
-        })
-        .ok();
+        }
+        Err(_) => {
+            restore_menu_label(&menu_item);
+            if manual {
+                let _ = app.emit("update://error", "No se pudo comprobar actualizaciones");
+            }
+        }
+    }
 }
 
-/// Checks once 15s after launch and exits cleanly (0% ongoing CPU).
-pub fn spawn_startup_update_check(
+/// Runs a manual update check asynchronously without blocking the tray UI thread.
+pub fn trigger_manual_update_check(
+    app: AppHandle,
+    state: Arc<SharedState>,
+    menu_item: Option<MenuItem<tauri::Wry>>,
+) {
+    tauri::async_runtime::spawn(run_update_cycle(app, state, menu_item, true));
+}
+
+/// Checks for signed updates after startup and periodically every 6 hours, deferring while gaming or fullscreen.
+pub fn spawn_auto_updater(
     app: AppHandle,
     state: Arc<SharedState>,
     menu_item: MenuItem<tauri::Wry>,
 ) {
     std::thread::Builder::new()
-        .name("startup-update-check".to_string())
+        .name("auto-updater".to_string())
         .spawn(move || {
-            std::thread::sleep(Duration::from_secs(15));
-            check_for_updates(app, state, Some(menu_item), false);
+            std::thread::sleep(STARTUP_DELAY);
+            loop {
+                while should_defer_auto_update(
+                    state.fullscreen_hidden.load(Ordering::Relaxed),
+                    state.game_mode.load(Ordering::Relaxed),
+                ) {
+                    std::thread::sleep(DEFER_POLL_INTERVAL);
+                }
+
+                tauri::async_runtime::block_on(run_update_cycle(
+                    app.clone(),
+                    Arc::clone(&state),
+                    Some(menu_item.clone()),
+                    false,
+                ));
+
+                std::thread::sleep(CHECK_INTERVAL);
+            }
         })
         .ok();
 }
@@ -223,28 +174,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn compares_semver_tags_cleanly() {
-        assert!(is_newer_version("0.1.0", "v0.1.1"));
-        assert!(is_newer_version("0.1.0", "0.2.0"));
-        assert!(is_newer_version("0.9.9", "v1.0.0"));
-        assert!(!is_newer_version("0.1.0", "v0.1.0"));
-        assert!(!is_newer_version("0.2.0", "v0.1.9"));
-        assert!(!is_newer_version("0.1.0", "not-a-version"));
+    fn defers_auto_update_during_fullscreen_or_game_mode() {
+        assert!(!should_defer_auto_update(false, false));
+        assert!(should_defer_auto_update(true, false));
+        assert!(should_defer_auto_update(false, true));
+        assert!(should_defer_auto_update(true, true));
     }
 
     #[test]
-    fn validates_trusted_github_release_urls_only() {
-        assert!(is_trusted_release_url(
-            "https://github.com/erickedrm/Dynamic-Island/releases/tag/v0.2.0"
-        ));
-        assert!(is_trusted_release_url(
-            "https://github.com/erickedrm/Dynamic-Island/releases/latest"
-        ));
-        assert!(!is_trusted_release_url(
-            "https://evil.example.com/setup.exe"
-        ));
-        assert!(!is_trusted_release_url(
-            "http://github.com/erickedrm/Dynamic-Island/releases/latest"
-        ));
+    fn formats_version_labels_cleanly() {
+        assert_eq!(format_version_label("0.1.3"), "v0.1.3");
+        assert_eq!(format_version_label("v0.2.0"), "v0.2.0");
+        assert_eq!(format_version_label(" V1.0.0 "), "v1.0.0");
+        assert_eq!(format_version_label("   "), "nueva versión");
     }
 }

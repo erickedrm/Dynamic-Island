@@ -3,7 +3,6 @@ use crate::config::AppConfig;
 use crate::media::{MediaState, MediaThreadMsg};
 use crate::privacy::PrivacyState;
 use crate::shelf::ShelfItem;
-use crate::updater::UpdateInfo;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -66,7 +65,6 @@ pub struct SharedState {
     pub dragging_out: AtomicBool,
     pub dragging_in: AtomicBool,
     pub ghost_until: Mutex<Option<Instant>>,
-    pub latest_update: Mutex<Option<UpdateInfo>>,
 }
 
 impl SharedState {
@@ -95,7 +93,6 @@ impl SharedState {
             dragging_out: AtomicBool::new(false),
             dragging_in: AtomicBool::new(false),
             ghost_until: Mutex::new(None),
-            latest_update: Mutex::new(None),
         }
     }
 }

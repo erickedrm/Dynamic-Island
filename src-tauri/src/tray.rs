@@ -163,21 +163,11 @@ pub fn setup_tray_and_shortcut(
                 }
             }
             "check_updates" => {
-                let cached = state_menu
-                    .latest_update
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone();
-                if let Some(info) = cached {
-                    updater::open_release_page(&info.url);
-                } else {
-                    updater::check_for_updates(
-                        app.clone(),
-                        Arc::clone(&state_menu),
-                        Some(update_ref.clone()),
-                        true,
-                    );
-                }
+                updater::trigger_manual_update_check(
+                    app.clone(),
+                    Arc::clone(&state_menu),
+                    Some(update_ref.clone()),
+                );
             }
             "quit" => {
                 app.exit(0);

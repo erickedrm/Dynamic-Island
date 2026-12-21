@@ -206,6 +206,7 @@ pub fn run() {
             None,
         ))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             set_hitbox,
             set_expanded,
@@ -268,11 +269,7 @@ pub fn run() {
                 own_hwnd,
             );
             spawn_media_monitor(app.handle().clone(), Arc::clone(&state));
-            updater::spawn_startup_update_check(
-                app.handle().clone(),
-                Arc::clone(&state),
-                update_item,
-            );
+            updater::spawn_auto_updater(app.handle().clone(), Arc::clone(&state), update_item);
 
             // Keep window re-centered on DPI changes.
             let win_clone = win.clone();

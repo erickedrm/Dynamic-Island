@@ -509,22 +509,29 @@
     await listen('shelf://update', ({ payload }) => shelfMod.setItems(payload));
     await listen('clipboard://update', ({ payload }) => clipMod.setItems(payload));
 
-    await listen('update://available', ({ payload }) => {
-      if (payload?.version) {
-        showAlert({
-          iconText: '✨',
-          title: `Actualización ${payload.version} disponible`,
-          subtitle: 'Ábrela desde el menú de la bandeja',
-          duration: 3500,
-        });
-      }
+    await listen('update://installing', ({ payload: ver }) => {
+      showAlert({
+        iconText: '⬇️',
+        title: `Actualizando a ${ver || 'nueva versión'}`,
+        subtitle: 'Se reiniciará automáticamente…',
+        duration: 5000,
+      });
+    });
+
+    await listen('update://error', ({ payload: msg }) => {
+      showAlert({
+        iconText: '⚠️',
+        title: 'Error de actualización',
+        subtitle: typeof msg === 'string' && msg ? msg : 'Intenta más tarde',
+        duration: 3200,
+      });
     });
 
     await listen('update://uptodate', ({ payload: ver }) => {
       showAlert({
         iconText: '✓',
         title: 'Dynamic Island al día',
-        subtitle: `Versión actual v${ver || '0.1.0'}`,
+        subtitle: ver ? `Versión actual v${ver}` : 'Tienes la última versión',
         duration: 2400,
       });
     });
