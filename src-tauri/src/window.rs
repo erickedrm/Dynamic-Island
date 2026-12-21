@@ -127,9 +127,68 @@ pub fn apply_noactivate_styles(win: &WebviewWindow) {
     }
 }
 
-/// Centers the fixed-size window at the top of the primary monitor without stealing focus.
-pub fn position_top_center(win: &WebviewWindow) {
-    let Ok(Some(mon)) = win.primary_monitor() else {
+#[derive(Debug, Clone)]
+pub struct MonitorInfo {
+    pub name: String,
+    pub label: String,
+    pub is_primary: bool,
+}
+
+fn monitor_key(mon: &tauri::Monitor) -> String {
+    mon.name()
+        .cloned()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| format!("pos:{},{}", mon.position().x, mon.position().y))
+}
+
+/// Enumerates connected displays sorted left-to-right for tray selection.
+pub fn list_monitors(win: &WebviewWindow) -> Vec<MonitorInfo> {
+    let mut monitors = win.available_monitors().unwrap_or_default();
+    let primary = win.primary_monitor().ok().flatten();
+    monitors.sort_by_key(|m| (m.position().x, m.position().y));
+
+    monitors
+        .into_iter()
+        .enumerate()
+        .map(|(idx, mon)| {
+            let is_primary = primary
+                .as_ref()
+                .map(|p| p.position() == mon.position() && p.size() == mon.size())
+                .unwrap_or(false);
+            let size = mon.size();
+            MonitorInfo {
+                name: monitor_key(&mon),
+                label: format!("Monitor {} ({}×{})", idx + 1, size.width, size.height),
+                is_primary,
+            }
+        })
+        .collect()
+}
+
+/// Resolves the preferred monitor by key, falling back to the primary monitor.
+pub fn resolve_target_monitor(
+    win: &WebviewWindow,
+    preferred_name: Option<&str>,
+) -> Option<tauri::Monitor> {
+    if let Some(target) = preferred_name {
+        if let Ok(monitors) = win.available_monitors() {
+            if let Some(found) = monitors.into_iter().find(|m| monitor_key(m) == target) {
+                return Some(found);
+            }
+        }
+    }
+    win.primary_monitor().ok().flatten()
+}
+
+/// Centers the fixed-size window at the top of the selected (or primary) monitor without stealing focus.
+pub fn position_top_center(win: &WebviewWindow, state: &SharedState) {
+    let preferred = state
+        .config
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .monitor_name
+        .clone();
+    let Some(mon) = resolve_target_monitor(win, preferred.as_deref()) else {
         return;
     };
     let mon_pos = mon.position();
@@ -140,6 +199,14 @@ pub fn position_top_center(win: &WebviewWindow) {
     let x = mon_pos.x + (mon_size.width as i32 - win_size.width as i32) / 2;
     let y = mon_pos.y;
     let _ = win.set_position(PhysicalPosition::new(x, y));
+
+    // Re-read outer_size once after moving in case the target monitor uses a different DPI scale.
+    if let Ok(updated_size) = win.outer_size() {
+        let updated_x = mon_pos.x + (mon_size.width as i32 - updated_size.width as i32) / 2;
+        if updated_x != x {
+            let _ = win.set_position(PhysicalPosition::new(updated_x, y));
+        }
+    }
 
     if let Ok(hwnd) = win.hwnd() {
         unsafe {
@@ -253,7 +320,7 @@ pub fn sync_visibility(app: &AppHandle, state: &SharedState) {
         suspend_webview(&win);
     } else {
         resume_webview(&win);
-        position_top_center(&win);
+        position_top_center(&win, state);
         let _ = win.show();
         if let Ok(hwnd) = win.hwnd() {
             unsafe {

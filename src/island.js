@@ -20,7 +20,7 @@
     'mode-timer': { left: 133, top: 8, right: 287, bottom: 40 },
     'mode-dual': { left: 88, top: 8, right: 332, bottom: 40 },
     alert: { left: 62, top: 8, right: 358, bottom: 54 },
-    expanded: { left: 16, top: 8, right: 404, bottom: 222 },
+    expanded: { left: 16, top: 8, right: 404, bottom: 244 },
   };
 
   const PEEK_HITBOX = {
@@ -30,7 +30,7 @@
     'mode-timer': { left: 148, top: 0, right: 272, bottom: 20 },
     'mode-dual': { left: 97, top: 0, right: 323, bottom: 20 },
     alert: { left: 62, top: 6, right: 358, bottom: 52 },
-    expanded: { left: 16, top: 6, right: 404, bottom: 220 },
+    expanded: { left: 16, top: 6, right: 404, bottom: 242 },
   };
 
   let expandMode = 'hover'; // 'hover' | 'click'
@@ -100,6 +100,9 @@
 
   function setUiState(next) {
     if (uiState === next) return;
+    if (next !== 'expanded') {
+      musicMod.cancelScrub();
+    }
     uiState = next;
     invoke('set_expanded', { expanded: uiState === 'expanded' }).catch(() => {});
     updateClasses();
@@ -223,8 +226,15 @@
         e.stopPropagation();
         const nextTab = btn.getAttribute('data-tab');
         if (nextTab && nextTab !== activeTab) {
+          if (nextTab !== 'home') {
+            musicMod.cancelScrub();
+          }
           activeTab = nextTab;
           renderExpanded();
+          musicMod.syncProgressTicker(
+            uiState === 'expanded' && activeTab === 'home' && !isHidden,
+            islandEl
+          );
         }
       });
     });
@@ -269,6 +279,10 @@
     islandEl.classList.toggle('has-timer', timerMod.isCompactActive());
     islandEl.classList.toggle('is-awake', sysMod.isAwake());
     islandEl.classList.toggle('is-hidden', isHidden);
+    musicMod.syncProgressTicker(
+      uiState === 'expanded' && activeTab === 'home' && !isHidden,
+      islandEl
+    );
   }
 
   function renderData() {
@@ -400,6 +414,7 @@
     onChange,
     onAlert: showAlert,
     onCommand: (cmd) => invoke('media_command', { cmd }).catch(() => {}),
+    onSeek: (positionMs) => invoke('media_seek', { positionMs }).catch(() => {}),
   });
   timerMod.init({
     onChange,
@@ -433,10 +448,16 @@
           clearTimeout(hoverOpenTimer);
           hoverOpenTimer = null;
         }
-        if (uiState === 'expanded' && !hoverCloseTimer && !shelfMod.isDragActive() && !isDraggingOut) {
+        if (
+          uiState === 'expanded' &&
+          !hoverCloseTimer &&
+          !shelfMod.isDragActive() &&
+          !isDraggingOut &&
+          !musicMod.isScrubbing()
+        ) {
           hoverCloseTimer = setTimeout(() => {
             hoverCloseTimer = null;
-            if (!shelfMod.isDragActive() && !isDraggingOut) {
+            if (!shelfMod.isDragActive() && !isDraggingOut && !musicMod.isScrubbing()) {
               setUiState('compact');
             }
           }, 360);
@@ -469,6 +490,7 @@
     await listen('island://ghost', ({ payload: ghost }) => {
       isGhost = Boolean(ghost);
       if (isGhost) {
+        musicMod.cancelScrub();
         endDragIn();
         clearHoverTimers();
         if (alertTimer) {
@@ -488,6 +510,7 @@
       isHidden = !visible;
       sysMod.setVisible(visible);
       if (!visible) {
+        musicMod.cancelScrub();
         endDragIn();
         clearHoverTimers();
         if (alertTimer) {

@@ -52,6 +52,15 @@ pub fn is_ignored_shell_class(class_name: &str) -> bool {
     )
 }
 
+/// Hides the island only when fullscreen activity is on the same monitor as the island.
+pub fn should_hide_for_fullscreen(
+    quns_busy: bool,
+    fg_covers_monitor: bool,
+    same_monitor: bool,
+) -> bool {
+    same_monitor && (quns_busy || fg_covers_monitor)
+}
+
 fn is_d3d_or_presentation_busy() -> bool {
     let Ok(state) = (unsafe { SHQueryUserNotificationState() }) else {
         return false;
@@ -59,10 +68,14 @@ fn is_d3d_or_presentation_busy() -> bool {
     state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE
 }
 
-fn foreground_covers_monitor(own_hwnd: isize) -> bool {
+fn detect_fullscreen_on_island_monitor(own_hwnd: isize) -> bool {
     unsafe {
+        let quns_busy = is_d3d_or_presentation_busy();
         let fg: HWND = GetForegroundWindow();
-        if fg.is_invalid() || fg.0 as isize == own_hwnd {
+        if fg.is_invalid() {
+            return should_hide_for_fullscreen(quns_busy, false, true);
+        }
+        if fg.0 as isize == own_hwnd {
             return false;
         }
         if !IsWindowVisible(fg).as_bool() || IsIconic(fg).as_bool() {
@@ -78,25 +91,39 @@ fn foreground_covers_monitor(own_hwnd: isize) -> bool {
             }
         }
 
-        let mut win_rect = RECT::default();
-        if GetWindowRect(fg, &mut win_rect).is_err() {
+        let fg_hmon = MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY);
+        if fg_hmon.is_invalid() {
             return false;
         }
 
-        let hmon = MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY);
-        if hmon.is_invalid() {
+        let same_monitor = if own_hwnd == 0 {
+            true
+        } else {
+            let island_hmon = MonitorFromWindow(
+                HWND(own_hwnd as *mut std::ffi::c_void),
+                MONITOR_DEFAULTTOPRIMARY,
+            );
+            island_hmon.is_invalid() || fg_hmon == island_hmon
+        };
+        if !same_monitor {
             return false;
+        }
+
+        let mut win_rect = RECT::default();
+        if GetWindowRect(fg, &mut win_rect).is_err() {
+            return should_hide_for_fullscreen(quns_busy, false, same_monitor);
         }
 
         let mut mon_info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
             ..Default::default()
         };
-        if !GetMonitorInfoW(hmon, &mut mon_info).as_bool() {
-            return false;
+        if !GetMonitorInfoW(fg_hmon, &mut mon_info).as_bool() {
+            return should_hide_for_fullscreen(quns_busy, false, same_monitor);
         }
 
-        rect_covers_monitor(win_rect.into(), mon_info.rcMonitor.into())
+        let fg_covers = rect_covers_monitor(win_rect.into(), mon_info.rcMonitor.into());
+        should_hide_for_fullscreen(quns_busy, fg_covers, same_monitor)
     }
 }
 
@@ -110,7 +137,7 @@ pub fn spawn_fullscreen_detector(app: AppHandle, state: Arc<SharedState>, own_hw
                 std::thread::sleep(Duration::from_secs(2));
                 continue;
             }
-            let busy = is_d3d_or_presentation_busy() || foreground_covers_monitor(own_hwnd);
+            let busy = detect_fullscreen_on_island_monitor(own_hwnd);
             set_fullscreen_hidden(&app, &state, busy);
             std::thread::sleep(Duration::from_secs(2));
         })
@@ -184,5 +211,15 @@ mod tests {
         assert!(is_ignored_shell_class("Shell_TrayWnd"));
         assert!(is_ignored_shell_class("Shell_SecondaryTrayWnd"));
         assert!(!is_ignored_shell_class("Chrome_WidgetWin_1"));
+    }
+
+    #[test]
+    fn fullscreen_only_hides_on_same_monitor() {
+        assert!(should_hide_for_fullscreen(true, false, true));
+        assert!(should_hide_for_fullscreen(false, true, true));
+        assert!(!should_hide_for_fullscreen(false, false, true));
+        assert!(!should_hide_for_fullscreen(true, true, false));
+        assert!(!should_hide_for_fullscreen(true, false, false));
+        assert!(!should_hide_for_fullscreen(false, true, false));
     }
 }

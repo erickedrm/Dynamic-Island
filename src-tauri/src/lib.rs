@@ -11,7 +11,7 @@ mod window;
 
 use clipboard::ClipItem;
 use config::{load_config, save_config, AppConfig};
-use media::{send_media_command, spawn_media_monitor, MediaState};
+use media::{send_media_command, send_media_seek, spawn_media_monitor, MediaState};
 use privacy::PrivacyState;
 use serde::Serialize;
 use shelf::ShelfItem;
@@ -61,6 +61,11 @@ fn set_expanded(state: State<'_, Arc<SharedState>>, expanded: bool) {
 #[tauri::command]
 fn media_command(state: State<'_, Arc<SharedState>>, cmd: String) {
     send_media_command(&state, cmd);
+}
+
+#[tauri::command]
+fn media_seek(state: State<'_, Arc<SharedState>>, position_ms: u64) {
+    send_media_seek(&state, position_ms);
 }
 
 #[tauri::command]
@@ -198,7 +203,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(win) = app.get_webview_window("island") {
-                position_top_center(&win);
+                let state = app.state::<Arc<SharedState>>();
+                position_top_center(&win, &state);
             }
         }))
         .plugin(tauri_plugin_autostart::init(
@@ -211,6 +217,7 @@ pub fn run() {
             set_hitbox,
             set_expanded,
             media_command,
+            media_seek,
             toggle_awake,
             toggle_mic_mute,
             copy_clip_item,
@@ -252,7 +259,7 @@ pub fn run() {
                 .expect("island window must exist");
 
             apply_noactivate_styles(&win);
-            position_top_center(&win);
+            position_top_center(&win, &state);
             let _ = win.set_ignore_cursor_events(true);
             configure_webview_low_overhead(&win);
 
@@ -273,15 +280,16 @@ pub fn run() {
 
             // Keep window re-centered on DPI changes.
             let win_clone = win.clone();
+            let state_clone = Arc::clone(&state);
             win.on_window_event(move |event| {
                 if let WindowEvent::ScaleFactorChanged { .. } = event {
-                    position_top_center(&win_clone);
+                    position_top_center(&win_clone, &state_clone);
                 }
             });
 
             // Show without activating so current app keeps keyboard focus.
             let _ = win.show();
-            position_top_center(&win);
+            position_top_center(&win, &state);
 
             Ok(())
         })

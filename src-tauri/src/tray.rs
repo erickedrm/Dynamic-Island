@@ -1,15 +1,80 @@
 use crate::config::save_config;
 use crate::updater;
-use crate::window::{set_game_mode, toggle_user_hidden, SharedState};
+use crate::window::{
+    list_monitors, position_top_center, set_game_mode, toggle_user_hidden, SharedState,
+};
 use std::sync::Arc;
 use tauri::image::Image;
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 const TRAY_ICON_BYTES: &[u8] = include_bytes!("../icons/tray.png");
+const MONITOR_ID_PREFIX: &str = "monitor:select:";
+
+fn populate_monitor_submenu(
+    app: &AppHandle,
+    submenu: &Submenu<tauri::Wry>,
+    state: &SharedState,
+) -> tauri::Result<()> {
+    if let Ok(existing) = submenu.items() {
+        for item in existing {
+            let _ = submenu.remove(&item);
+        }
+    }
+
+    let selected = state
+        .config
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .monitor_name
+        .clone();
+
+    let primary_auto = CheckMenuItem::with_id(
+        app,
+        "monitor:primary",
+        "Principal (automático)",
+        true,
+        selected.is_none(),
+        None::<&str>,
+    )?;
+    submenu.append(&primary_auto)?;
+    submenu.append(&PredefinedMenuItem::separator(app)?)?;
+
+    if let Some(win) = app.get_webview_window("island") {
+        for mon in list_monitors(&win) {
+            let label = if mon.is_primary {
+                format!("{} · Principal", mon.label)
+            } else {
+                mon.label
+            };
+            let checked = selected.as_deref() == Some(mon.name.as_str());
+            let item = CheckMenuItem::with_id(
+                app,
+                format!("{MONITOR_ID_PREFIX}{}", mon.name),
+                label,
+                true,
+                checked,
+                None::<&str>,
+            )?;
+            submenu.append(&item)?;
+        }
+    }
+
+    submenu.append(&PredefinedMenuItem::separator(app)?)?;
+    let refresh_item = MenuItem::with_id(
+        app,
+        "monitor:refresh",
+        "Actualizar lista de monitores",
+        true,
+        None::<&str>,
+    )?;
+    submenu.append(&refresh_item)?;
+
+    Ok(())
+}
 
 pub fn setup_tray_and_shortcut(
     app: &AppHandle,
@@ -52,6 +117,8 @@ pub fn setup_tray_and_shortcut(
         cfg.peek_mode,
         None::<&str>,
     )?;
+    let monitor_submenu = Submenu::with_id(app, "monitor_menu", "Monitor", true)?;
+    populate_monitor_submenu(app, &monitor_submenu, &state)?;
     let game_mode = CheckMenuItem::with_id(
         app,
         "game_mode",
@@ -85,6 +152,7 @@ pub fn setup_tray_and_shortcut(
             &mode_hover,
             &mode_click,
             &peek_mode,
+            &monitor_submenu,
             &PredefinedMenuItem::separator(app)?,
             &game_mode,
             &autostart,
@@ -103,10 +171,11 @@ pub fn setup_tray_and_shortcut(
     let game_ref = game_mode.clone();
     let auto_ref = autostart.clone();
     let update_ref = check_updates.clone();
+    let monitor_ref = monitor_submenu.clone();
 
     TrayIconBuilder::with_id("island-tray")
         .icon(icon)
-        .tooltip("Dynamic Island")
+        .tooltip(format!("Dynamic Island v{}", updater::CURRENT_VERSION))
         .menu(&menu)
         .on_menu_event(move |app, event| match event.id.as_ref() {
             "toggle" => {
@@ -143,6 +212,37 @@ pub fn setup_tray_and_shortcut(
                     cfg.clone()
                 };
                 let _ = app.emit("config://update", &next);
+            }
+            "monitor:primary" => {
+                {
+                    let mut cfg = state_menu.config.lock().unwrap_or_else(|e| e.into_inner());
+                    cfg.monitor_name = None;
+                    let _ = save_config(&state_menu.config_path, &cfg);
+                }
+                if let Some(win) = app.get_webview_window("island") {
+                    position_top_center(&win, &state_menu);
+                }
+                let _ = populate_monitor_submenu(app, &monitor_ref, &state_menu);
+            }
+            id if id.starts_with(MONITOR_ID_PREFIX) => {
+                let name = id[MONITOR_ID_PREFIX.len()..].trim();
+                if !name.is_empty() && name.len() <= 256 {
+                    {
+                        let mut cfg = state_menu.config.lock().unwrap_or_else(|e| e.into_inner());
+                        cfg.monitor_name = Some(name.to_string());
+                        let _ = save_config(&state_menu.config_path, &cfg);
+                    }
+                    if let Some(win) = app.get_webview_window("island") {
+                        position_top_center(&win, &state_menu);
+                    }
+                }
+                let _ = populate_monitor_submenu(app, &monitor_ref, &state_menu);
+            }
+            "monitor:refresh" => {
+                if let Some(win) = app.get_webview_window("island") {
+                    position_top_center(&win, &state_menu);
+                }
+                let _ = populate_monitor_submenu(app, &monitor_ref, &state_menu);
             }
             "game_mode" => {
                 let enabled = game_ref.is_checked().unwrap_or(false);

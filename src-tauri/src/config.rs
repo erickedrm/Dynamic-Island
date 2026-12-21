@@ -15,6 +15,8 @@ pub struct AppConfig {
     pub shortcut: String,
     #[serde(default = "default_timer_presets")]
     pub timer_presets: Vec<u32>,
+    #[serde(default)]
+    pub monitor_name: Option<String>,
 }
 
 fn default_expand_mode() -> String {
@@ -45,6 +47,7 @@ impl Default for AppConfig {
             autostart: default_autostart(),
             shortcut: default_shortcut(),
             timer_presets: default_timer_presets(),
+            monitor_name: None,
         }
     }
 }
@@ -61,6 +64,14 @@ impl AppConfig {
         self.timer_presets.retain(|&m| m > 0 && m <= 240);
         if self.timer_presets.is_empty() {
             self.timer_presets = default_timer_presets();
+        }
+        if let Some(name) = &self.monitor_name {
+            let trimmed = name.trim();
+            if trimmed.is_empty() || trimmed.len() > 256 {
+                self.monitor_name = None;
+            } else if trimmed.len() != name.len() {
+                self.monitor_name = Some(trimmed.to_string());
+            }
         }
     }
 }
@@ -125,6 +136,7 @@ mod tests {
         assert!(!cfg.autostart);
         assert_eq!(cfg.shortcut, "Ctrl+Alt+I");
         assert_eq!(cfg.timer_presets, vec![5, 15, 25]);
+        assert_eq!(cfg.monitor_name, None);
     }
 
     #[test]
@@ -136,6 +148,7 @@ mod tests {
             autostart: false,
             shortcut: "Ctrl+Alt+D".to_string(),
             timer_presets: vec![10, 20, 30],
+            monitor_name: Some("\\\\.\\DISPLAY2".to_string()),
         };
         save_config(&path, &cfg).expect("save should succeed");
         let loaded = load_config(&path);
@@ -159,7 +172,7 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(
             &path,
-            r#"{"expandMode":"invalid","autostart":false,"shortcut":" ","timerPresets":[]}"#,
+            r#"{"expandMode":"invalid","autostart":false,"shortcut":" ","timerPresets":[],"monitorName":"   "}"#,
         )
         .unwrap();
         let loaded = load_config(&path);
@@ -167,6 +180,18 @@ mod tests {
         assert!(!loaded.autostart);
         assert_eq!(loaded.shortcut, "Ctrl+Alt+I");
         assert_eq!(loaded.timer_presets, vec![5, 15, 25]);
+        assert_eq!(loaded.monitor_name, None);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn overly_long_monitor_name_is_sanitized() {
+        let path = temp_config_path("monitor_len");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let long_name = "M".repeat(257);
+        fs::write(&path, format!(r#"{{"monitorName":"{long_name}"}}"#)).unwrap();
+        let loaded = load_config(&path);
+        assert_eq!(loaded.monitor_name, None);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 

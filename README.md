@@ -6,7 +6,7 @@ Una cápsula flotante estilo **Liquid Glass** para Windows 10/11 hecha con **Tau
 - **Ultraligera:** ~35–52 MB de RAM promedio total (incluyendo subprocesos de WebView2) y < 0.2 % de CPU en reposo.
 - **Modo Delgado (*Peek*, activo por defecto):** se integra arriba al borde (`y = 0`) con `8 px` en reposo o `18 px` con música/timer, sin tapar las pestañas de Chrome, Edge o VS Code. Puedes alternar al modo flotante desde la bandeja.
 - **Modo Fantasma (clic a través):** mantén presionada la tecla **`Alt`** o haz **clic derecho** sobre la cápsula (4 segundos) para hacer clic directo en pestañas o botones detrás de ella.
-- **Control de música del sistema (SMTC):** Spotify, YouTube en Chrome/Edge, VLC, Apple Music, etc., por eventos, con portada, ecualizador verde animado y botones ⏮ ⏯ ⏭.
+- **Control de música del sistema (SMTC):** Spotify, YouTube en Chrome/Edge, VLC, Apple Music, etc., por eventos, con portada, ecualizador verde animado, barra de progreso ondulada estilo Android interactiva (para adelantar/retroceder) y botones ⏮ ⏯ ⏭.
 - **Temporizador y Pomodoro:** presets de 5, 15, 25 min y Pomodoro 25+5 basados en reloj del sistema (sin desfase aunque ocultes la isla o suspendas la PC).
 - **Estante rápido de imágenes y recortes (*Shelf*):** guarda automáticamente tus últimos 5 recortes de pantalla (`Win+Shift+S`) e imágenes copiadas o arrastradas desde internet/PC, listas para volverlas a arrastrar hacia otra app o copiarlas con `📋` (`Ctrl+V`).
 - **Historial corto del portapapeles (*Notas*):** guarda los últimos 6 textos copiados en memoria (con `0 %` CPU por evento `WM_CLIPBOARDUPDATE` e ignorando contenido sensible de gestores de contraseñas).
@@ -25,7 +25,7 @@ Una cápsula flotante estilo **Liquid Glass** para Windows 10/11 hecha con **Tau
 ### Atajos y controles
 - **`Ctrl + Alt + I`:** mostrar u ocultar la isla manualmente.
 - **Mantener `Alt` o clic derecho en la cápsula:** Modo Fantasma (deja pasar los clics).
-- **Ícono junto al reloj (bandeja):** cambiar entre *Abrir al pasar el mouse* / *Abrir al dar clic*, *Modo delgado*, *Modo juego*, *Arrancar con Windows* (desactivado por defecto) y *Buscar actualizaciones*.
+- **Ícono junto al reloj (bandeja):** cambiar entre *Abrir al pasar el mouse* / *Abrir al dar clic*, *Modo delgado*, *Monitor* (elige en qué pantalla mostrarla), *Modo juego*, *Arrancar con Windows* (desactivado por defecto) y *Buscar actualizaciones*.
 
 ---
 
